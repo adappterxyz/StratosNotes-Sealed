@@ -1,0 +1,13 @@
+[profile.default]
+src = "contracts"
+out = "/data/sealed/out"
+cache_path = "/data/sealed/cache"
+libs = ["node_modules"]
+solc = "0.8.27"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 800
+remappings = [
+  "@fhevm/solidity/=node_modules/@fhevm/solidity/",
+  "encrypted-types/=node_modules/encrypted-types/",
+]
