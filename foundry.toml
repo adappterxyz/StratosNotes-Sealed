@@ -1,5 +1,6 @@
 [profile.default]
 src = "contracts"
+test = "test"
 out = "/data/sealed/out"
 cache_path = "/data/sealed/cache"
 libs = ["node_modules"]

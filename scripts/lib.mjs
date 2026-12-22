@@ -13,7 +13,8 @@ export const RPC = process.env.BSC_TESTNET_RPC ?? 'https://bsc-testnet-rpc.publi
 export const CUSDC = '0xbD875FBC6048461f703691793049Da082CeF9e78';
 export const USDC = '0xF468c93b4F9c5Fc72698d0674B7C5c61ceD124DC';
 export const KEYS = process.env.KEYS_DIR ?? '/root/Apps/notes-markets/bnb/.keys/';
-export const DEPLOYMENT = new URL('../deployments/bsc-testnet.json', import.meta.url).pathname;
+// DEPLOYMENT_FILE points the scripts at another deployment (the lifecycle test needs one the live keeper does not price).
+export const DEPLOYMENT = process.env.DEPLOYMENT_FILE ?? new URL('../deployments/bsc-testnet.json', import.meta.url).pathname;
 export const ARTIFACT = process.env.ARTIFACT ?? '/data/sealed/out/SealedNotes.sol/SealedNotes.json';
 
 export const chain = { ...zamaChain, network: RPC };
@@ -24,16 +25,24 @@ export function account(name) {
   const k = JSON.parse(fs.readFileSync(`${KEYS}${name}.json`, 'utf8'))[0].private_key;
   return privateKeyToAccount(k.startsWith('0x') ? k : `0x${k}`);
 }
+/** This project's own keys (.keys/, never committed): the price reporter. */
+export const LOCAL_KEYS = new URL('../.keys/', import.meta.url).pathname;
+export function localAccount(name) {
+  const k = JSON.parse(fs.readFileSync(`${LOCAL_KEYS}${name}.json`, 'utf8'))[0].private_key;
+  return privateKeyToAccount(k.startsWith('0x') ? k : `0x${k}`);
+}
 export const wallet = (acct) => createWalletClient({ account: acct, chain: viemChain, transport: http(RPC) });
 export const sdkFor = (acct) =>
   new ZamaSDK(createConfig({ chains: [chain], publicClient: pub, walletClient: wallet(acct), relayers: { [chain.id]: node({ timeout: 180_000 }) } }));
 
-export const artifact = () => JSON.parse(fs.readFileSync(ARTIFACT, 'utf8'));
+export const artifact = (name) => JSON.parse(fs.readFileSync(name ? `/data/sealed/out/${name}.sol/${name}.json` : ARTIFACT, 'utf8'));
+export const deployment = () => JSON.parse(fs.readFileSync(DEPLOYMENT, 'utf8'));
 export const abi = () => artifact().abi;
 export const tokenAbi = parseAbi([
   'function setOperator(address operator, uint48 until)',
   'function isOperator(address holder, address spender) view returns (bool)',
   'function confidentialBalanceOf(address) view returns (bytes32)',
+  'function mint(uint64 amount)',
 ]);
 export const erc20Abi = parseAbi(['function balanceOf(address) view returns (uint256)', 'function mint(address,uint256)']);
 

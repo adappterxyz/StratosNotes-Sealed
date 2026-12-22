@@ -29,7 +29,7 @@ h3 { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: 
 .notice { margin: 16px 0 0; padding: 10px 14px; border-radius: 8px; background: #e7f6ef; border: 1px solid #bfe6d4; font-size: 14px; }
 .notice.bad { background: #fdf0ee; border-color: #f3c7c1; color: #7a1a12; }
 
-.cols { display: grid; grid-template-columns: 290px 1fr; gap: 36px; align-items: start; }
+.cols { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 36px; align-items: start; }
 .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .card { width: 100%; text-align: left; display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: pointer; font: inherit; color: inherit; }
 .card:hover { border-color: #b9c6c2; } .card.on { border-color: var(--green); box-shadow: inset 3px 0 0 var(--green); }
@@ -84,3 +84,47 @@ footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line);
   h1 { font-size: 27px; }
   .book { display: block; overflow-x: auto; white-space: nowrap; }
 }
+
+/* price-linked notes */
+.lede { color: var(--muted); max-width: 78ch; margin: 8px 0 0; }
+.listhead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+label.check { display: flex; grid-template-columns: none; gap: 8px; align-items: center; color: var(--ink); font-size: 13px; }
+label.check input { width: auto; padding: 0; accent-color: var(--green); }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+legend { font-size: 13px; color: var(--muted); padding: 0; margin-bottom: 6px; }
+.picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.pick { padding: 4px 9px; font: 12px ui-monospace, Menlo, monospace; border-radius: 999px; }
+.pick.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
+.plain { margin: 0; }
+.row.tight { align-items: end; margin-top: 4px; } .grow { flex: 1 1 140px; }
+.row input.num { flex: 0 1 90px; }
+.terms.three { grid-template-columns: repeat(3, 1fr); }
+.bt { margin-top: 4px; } .bt p { margin: 6px 0 0; }
+.book tr.off td { color: #9aa7a3; }
+.book + .book { margin-top: 14px; }
+
+.bar { position: relative; height: 12px; margin: 34px 0 34px; border-radius: 999px; background: #d9efe5; }
+.bar .zone { position: absolute; top: 0; bottom: 0; }
+.bar .zone.loss { left: 0; background: #f6d5d0; border-radius: 999px 0 0 999px; }
+.bar .zone.mid { background: #fbeec6; }
+.bar .mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); }
+.bar .mark span { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 11px; color: var(--muted); }
+.bar .mark.top span { top: auto; bottom: 20px; }
+.bar .dot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--ink); border: 2px solid #fff; box-shadow: 0 0 0 1px var(--ink); }
+.bar .dot.live { background: var(--green); box-shadow: 0 0 0 1px var(--green); }
+.bar .dot span { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 12px; font-weight: 700; background: #fff; padding: 0 4px; }
+
+.cover { display: flex; justify-content: space-between; gap: 20px; align-items: center; flex-wrap: wrap; margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); }
+.cover > div:first-child { display: grid; gap: 2px; flex: 1 1 320px; }
+.cover .answer { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.yes { font-weight: 700; color: var(--green-ink); } .no { font-weight: 700; color: var(--red); }
+
+@media (max-width: 900px) {
+  .terms.three { grid-template-columns: 1fr 1fr; }
+  .bar .mark span { font-size: 10px; }
+}
+/* level bar labels: barrier reads to the left of its line, the others to the right, the level above */
+.bar .mark span { transform: none; left: 6px; }
+.bar .mark:first-of-type span, .bar .zone + .zone + .mark span { left: auto; right: 6px; }
+.bar .mark.top span { top: 20px; bottom: auto; }

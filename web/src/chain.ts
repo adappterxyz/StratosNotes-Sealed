@@ -14,11 +14,18 @@ export const SEALED = deployment.sealedNotes as Address;
 /** Zama's confidential test stablecoin on BSC testnet and the plain test token it wraps (anyone can mint it). */
 export const CUSDC = '0xbD875FBC6048461f703691793049Da082CeF9e78' as Address;
 export const USDC = '0xF468c93b4F9c5Fc72698d0674B7C5c61ceD124DC' as Address;
+/** The confidential test stock token the contract accepts as collateral. */
+export const STOCK = deployment.stockToken as Address;
+export const STOCK_SYMBOL = deployment.stockSymbol;
+export const STOCK_FEED = deployment.stockFeed;
+export const REPORTER = deployment.reporter as Address;
 export const EXPLORER = 'https://testnet.bscscan.com';
 export const abi = abiJson as any;
 export const tokenAbi = parseAbi([
   'function setOperator(address operator, uint48 until)',
   'function isOperator(address holder, address spender) view returns (bool)',
+  'function confidentialBalanceOf(address holder) view returns (bytes32)',
+  'function mint(uint64 amount)',
 ]);
 export const erc20Abi = parseAbi(['function mint(address,uint256)']);
 
@@ -89,10 +96,17 @@ export async function reveal(w: Wallet, handles: Hex[], contractAddress: Address
   return handles.map((h) => (h === ZERO ? 0n : BigInt(out[h] as any)));
 }
 
-/** Read a value the issuer has made public (no wallet access needed beyond a connection). */
+/** Read a value that was made public (the published total, the cover check's yes/no). */
 export async function revealPublic(w: Wallet, handle: Hex): Promise<bigint> {
-  const r: any = await w.sdk.decryption.decryptPublicValues([handle]);
-  return BigInt((r.clearValues ?? r)[handle]);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const r: any = await w.sdk.decryption.decryptPublicValues([handle]);
+      return BigInt((r.clearValues ?? r)[handle]);
+    } catch (e) {
+      if (attempt >= 3) throw e;
+      await new Promise((r) => setTimeout(r, 4000));
+    }
+  }
 }
 
 export const balanceOf = (w: Wallet) => w.sdk.createToken(CUSDC).balanceOf(w.address);
@@ -103,9 +117,13 @@ export async function getTestMoney(w: Wallet, amount: bigint) {
   await w.sdk.createWrappedToken(CUSDC).shield(amount);
 }
 
-export const isOperator = (holder: Address) => pub.readContract({ address: CUSDC, abi: tokenAbi, functionName: 'isOperator', args: [holder, SEALED] });
-export const allowNotes = (w: Wallet) =>
-  write(w, { address: CUSDC, abi: tokenAbi, functionName: 'setOperator', args: [SEALED, Math.floor(Date.now() / 1000) + 30 * 86400] });
+export const isOperator = (holder: Address, token: Address = CUSDC) => pub.readContract({ address: token, abi: tokenAbi, functionName: 'isOperator', args: [holder, SEALED] });
+export const allowNotes = (w: Wallet, token: Address = CUSDC) =>
+  write(w, { address: token, abi: tokenAbi, functionName: 'setOperator', args: [SEALED, Math.floor(Date.now() / 1000) + 30 * 86400] });
+
+/** Mint test stock tokens (the token's public test mint). */
+export const getTestStock = (w: Wallet, amount: bigint) => write(w, { address: STOCK, abi: tokenAbi, functionName: 'mint', args: [amount] });
+export const stockBalanceHandle = (holder: Address) => pub.readContract({ address: STOCK, abi: tokenAbi, functionName: 'confidentialBalanceOf', args: [holder] }) as Promise<Hex>;
 
 export const units = (v: string) => BigInt(Math.round(Number(v) * 1e6));
 export const usd = (v: bigint) => (Number(v) / 1e6).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

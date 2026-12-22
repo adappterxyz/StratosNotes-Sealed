@@ -1,7 +1,11 @@
 {
   "chainId": 97,
-  "sealedNotes": "0x5f4a7fd41cb89fd961a8ddde70cb46b80b5313a9",
-  "deployTx": "0xb5bd1a01ef095b9df74f605712aa1cb5334b5e000879b081195a9b552f98c522",
-  "block": 149918161,
+  "sealedNotes": "0x5455ea05de0206c9173685dae43503a0e9a63bbf",
+  "deployTx": "0x9faaffa16c8b6d1806ced9742ad99e7d7f7c7a1cbda24835f0cf796a748dd545",
+  "block": 149981072,
+  "stockToken": "0x6e5044e369ff9b86989ea9a8d68a4549b3843cdc",
+  "stockSymbol": "cTSLAB",
+  "stockFeed": 933,
+  "reporter": "0xe914CFc0714741Bf79870a4d21F209fbE85EcC51",
   "deployer": "0x298afB9424188C7eA7c01556D8CAE6ff4768de0a"
 }

@@ -1,0 +1,19 @@
+{
+  // The privacy build of notes.markets on BNB Chain, at bnb.notes.markets: the app (dist/), market-data reads
+  // forwarded to notes.markets, and the price keeper on a one-minute schedule.
+  "name": "notes-markets-sealed",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-04-22",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "routes": [{ "pattern": "bnb.notes.markets", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": { "crons": ["* * * * *"] }
+  // Secrets: REPORTER_KEY (the testnet price reporter, .keys/reporter.json) and CMC_API_KEY (the second price source).
+}

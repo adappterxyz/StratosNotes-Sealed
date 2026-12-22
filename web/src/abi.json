@@ -1,7 +1,88 @@
 [
  {
+  "type": "constructor",
+  "inputs": [
+   {
+    "name": "reporter_",
+    "type": "address",
+    "internalType": "address"
+   },
+   {
+    "name": "stockToken_",
+    "type": "address",
+    "internalType": "contract IConfidentialToken"
+   },
+   {
+    "name": "stockFeed_",
+    "type": "uint32",
+    "internalType": "uint32"
+   }
+  ],
+  "stateMutability": "nonpayable"
+ },
+ {
   "type": "function",
-  "name": "claimCoupon",
+  "name": "addCash",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   },
+   {
+    "name": "encryptedAmount",
+    "type": "bytes32",
+    "internalType": "externalEuint64"
+   },
+   {
+    "name": "inputProof",
+    "type": "bytes",
+    "internalType": "bytes"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "checkCover",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "checkTime",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   },
+   {
+    "name": "k",
+    "type": "uint8",
+    "internalType": "uint8"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "claimCoupons",
   "inputs": [
    {
     "name": "id",
@@ -45,29 +126,6 @@
  },
  {
   "type": "function",
-  "name": "fund",
-  "inputs": [
-   {
-    "name": "id",
-    "type": "uint256",
-    "internalType": "uint256"
-   },
-   {
-    "name": "encryptedAmount",
-    "type": "bytes32",
-    "internalType": "externalEuint64"
-   },
-   {
-    "name": "inputProof",
-    "type": "bytes",
-    "internalType": "bytes"
-   }
-  ],
-  "outputs": [],
-  "stateMutability": "nonpayable"
- },
- {
-  "type": "function",
   "name": "holdingOf",
   "inputs": [
    {
@@ -83,29 +141,46 @@
   ],
   "outputs": [
    {
-    "name": "units",
-    "type": "bytes32",
-    "internalType": "euint64"
-   },
-   {
-    "name": "received",
-    "type": "bytes32",
-    "internalType": "euint64"
-   },
-   {
-    "name": "owed",
-    "type": "bytes32",
-    "internalType": "euint64"
-   },
-   {
-    "name": "couponsClaimed",
-    "type": "uint16",
-    "internalType": "uint16"
-   },
-   {
-    "name": "subscribed",
-    "type": "bool",
-    "internalType": "bool"
+    "name": "",
+    "type": "tuple",
+    "internalType": "struct SealedNotes.Holding",
+    "components": [
+     {
+      "name": "units",
+      "type": "bytes32",
+      "internalType": "euint64"
+     },
+     {
+      "name": "received",
+      "type": "bytes32",
+      "internalType": "euint64"
+     },
+     {
+      "name": "owed",
+      "type": "bytes32",
+      "internalType": "euint64"
+     },
+     {
+      "name": "stockReceived",
+      "type": "bytes32",
+      "internalType": "euint64"
+     },
+     {
+      "name": "claimedObs",
+      "type": "uint8",
+      "internalType": "uint8"
+     },
+     {
+      "name": "subscribed",
+      "type": "bool",
+      "internalType": "bool"
+     },
+     {
+      "name": "redeemed",
+      "type": "bool",
+      "internalType": "bool"
+     }
+    ]
    }
   ],
   "stateMutability": "view"
@@ -134,39 +209,81 @@
   "name": "issue",
   "inputs": [
    {
-    "name": "token",
-    "type": "address",
-    "internalType": "contract IConfidentialToken"
-   },
-   {
-    "name": "auditor",
-    "type": "address",
-    "internalType": "address"
-   },
-   {
-    "name": "cap",
-    "type": "uint64",
-    "internalType": "uint64"
-   },
-   {
-    "name": "couponBps",
-    "type": "uint16",
-    "internalType": "uint16"
-   },
-   {
-    "name": "periods",
-    "type": "uint16",
-    "internalType": "uint16"
-   },
-   {
-    "name": "subscribeUntil",
-    "type": "uint48",
-    "internalType": "uint48"
-   },
-   {
-    "name": "periodSeconds",
-    "type": "uint32",
-    "internalType": "uint32"
+    "name": "t",
+    "type": "tuple",
+    "internalType": "struct SealedNotes.Terms",
+    "components": [
+     {
+      "name": "token",
+      "type": "address",
+      "internalType": "contract IConfidentialToken"
+     },
+     {
+      "name": "auditor",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "cap",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "feeds",
+      "type": "uint32[]",
+      "internalType": "uint32[]"
+     },
+     {
+      "name": "couponBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     },
+     {
+      "name": "couponBarrierBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     },
+     {
+      "name": "autocallBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     },
+     {
+      "name": "autocallFrom",
+      "type": "uint8",
+      "internalType": "uint8"
+     },
+     {
+      "name": "knockInBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     },
+     {
+      "name": "memoryCoupon",
+      "type": "bool",
+      "internalType": "bool"
+     },
+     {
+      "name": "periods",
+      "type": "uint8",
+      "internalType": "uint8"
+     },
+     {
+      "name": "subscribeUntil",
+      "type": "uint48",
+      "internalType": "uint48"
+     },
+     {
+      "name": "periodSeconds",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "stockHaircutBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     }
+    ]
    }
   ],
   "outputs": [
@@ -177,25 +294,6 @@
    }
   ],
   "stateMutability": "nonpayable"
- },
- {
-  "type": "function",
-  "name": "maturity",
-  "inputs": [
-   {
-    "name": "id",
-    "type": "uint256",
-    "internalType": "uint256"
-   }
-  ],
-  "outputs": [
-   {
-    "name": "",
-    "type": "uint256",
-    "internalType": "uint256"
-   }
-  ],
-  "stateMutability": "view"
  },
  {
   "type": "function",
@@ -212,7 +310,30 @@
  },
  {
   "type": "function",
-  "name": "periodsElapsed",
+  "name": "pledgeStock",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   },
+   {
+    "name": "encryptedAmount",
+    "type": "bytes32",
+    "internalType": "externalEuint64"
+   },
+   {
+    "name": "inputProof",
+    "type": "bytes",
+    "internalType": "bytes"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "progress",
   "inputs": [
    {
     "name": "id",
@@ -223,8 +344,65 @@
   "outputs": [
    {
     "name": "",
-    "type": "uint16",
-    "internalType": "uint16"
+    "type": "tuple",
+    "internalType": "struct SealedNotes.Progress",
+    "components": [
+     {
+      "name": "issuer",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "subscribers",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "strikes",
+      "type": "uint64[]",
+      "internalType": "uint64[]"
+     },
+     {
+      "name": "levels",
+      "type": "uint32[]",
+      "internalType": "uint32[]"
+     },
+     {
+      "name": "cumCouponBps",
+      "type": "uint32[]",
+      "internalType": "uint32[]"
+     },
+     {
+      "name": "missed",
+      "type": "uint8",
+      "internalType": "uint8"
+     },
+     {
+      "name": "ended",
+      "type": "bool",
+      "internalType": "bool"
+     },
+     {
+      "name": "redemptionBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     },
+     {
+      "name": "endedAt",
+      "type": "uint48",
+      "internalType": "uint48"
+     },
+     {
+      "name": "totalRevealed",
+      "type": "bool",
+      "internalType": "bool"
+     },
+     {
+      "name": "coverCheckedAt",
+      "type": "uint48",
+      "internalType": "uint48"
+     }
+    ]
    }
   ],
   "stateMutability": "view"
@@ -241,6 +419,73 @@
   ],
   "outputs": [],
   "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "releaseStock",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   },
+   {
+    "name": "encryptedAmount",
+    "type": "bytes32",
+    "internalType": "externalEuint64"
+   },
+   {
+    "name": "inputProof",
+    "type": "bytes",
+    "internalType": "bytes"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "report",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   },
+   {
+    "name": "prices",
+    "type": "uint64[]",
+    "internalType": "uint64[]"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "reportStockPrice",
+  "inputs": [
+   {
+    "name": "price",
+    "type": "uint64",
+    "internalType": "uint64"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "reporter",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "stateMutability": "view"
  },
  {
   "type": "function",
@@ -270,6 +515,58 @@
  },
  {
   "type": "function",
+  "name": "stockFeed",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint32",
+    "internalType": "uint32"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "stockPrice",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint64",
+    "internalType": "uint64"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "stockPriceAt",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint48",
+    "internalType": "uint48"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "stockToken",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "address",
+    "internalType": "contract IConfidentialToken"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
   "name": "subscribe",
   "inputs": [
    {
@@ -293,6 +590,19 @@
  },
  {
   "type": "function",
+  "name": "takeStock",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
   "name": "terms",
   "inputs": [
    {
@@ -303,54 +613,81 @@
   ],
   "outputs": [
    {
-    "name": "issuer",
-    "type": "address",
-    "internalType": "address"
-   },
-   {
-    "name": "auditor",
-    "type": "address",
-    "internalType": "address"
-   },
-   {
-    "name": "token",
-    "type": "address",
-    "internalType": "address"
-   },
-   {
-    "name": "cap",
-    "type": "uint64",
-    "internalType": "uint64"
-   },
-   {
-    "name": "couponBps",
-    "type": "uint16",
-    "internalType": "uint16"
-   },
-   {
-    "name": "periods",
-    "type": "uint16",
-    "internalType": "uint16"
-   },
-   {
-    "name": "subscribeUntil",
-    "type": "uint48",
-    "internalType": "uint48"
-   },
-   {
-    "name": "periodSeconds",
-    "type": "uint32",
-    "internalType": "uint32"
-   },
-   {
-    "name": "subscribers",
-    "type": "uint32",
-    "internalType": "uint32"
-   },
-   {
-    "name": "totalRevealed",
-    "type": "bool",
-    "internalType": "bool"
+    "name": "",
+    "type": "tuple",
+    "internalType": "struct SealedNotes.Terms",
+    "components": [
+     {
+      "name": "token",
+      "type": "address",
+      "internalType": "contract IConfidentialToken"
+     },
+     {
+      "name": "auditor",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "cap",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "feeds",
+      "type": "uint32[]",
+      "internalType": "uint32[]"
+     },
+     {
+      "name": "couponBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     },
+     {
+      "name": "couponBarrierBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     },
+     {
+      "name": "autocallBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     },
+     {
+      "name": "autocallFrom",
+      "type": "uint8",
+      "internalType": "uint8"
+     },
+     {
+      "name": "knockInBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     },
+     {
+      "name": "memoryCoupon",
+      "type": "bool",
+      "internalType": "bool"
+     },
+     {
+      "name": "periods",
+      "type": "uint8",
+      "internalType": "uint8"
+     },
+     {
+      "name": "subscribeUntil",
+      "type": "uint48",
+      "internalType": "uint48"
+     },
+     {
+      "name": "periodSeconds",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "stockHaircutBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     }
+    ]
    }
   ],
   "stateMutability": "view"
@@ -367,26 +704,81 @@
   ],
   "outputs": [
    {
-    "name": "raised",
-    "type": "bytes32",
-    "internalType": "euint64"
-   },
-   {
-    "name": "withdrawn",
-    "type": "bytes32",
-    "internalType": "euint64"
-   },
-   {
-    "name": "pool",
-    "type": "bytes32",
-    "internalType": "euint64"
+    "name": "",
+    "type": "tuple",
+    "internalType": "struct SealedNotes.Sealed",
+    "components": [
+     {
+      "name": "raised",
+      "type": "bytes32",
+      "internalType": "euint64"
+     },
+     {
+      "name": "cash",
+      "type": "bytes32",
+      "internalType": "euint64"
+     },
+     {
+      "name": "outstanding",
+      "type": "bytes32",
+      "internalType": "euint64"
+     },
+     {
+      "name": "owedTotal",
+      "type": "bytes32",
+      "internalType": "euint64"
+     },
+     {
+      "name": "stock",
+      "type": "bytes32",
+      "internalType": "euint64"
+     },
+     {
+      "name": "withdrawn",
+      "type": "bytes32",
+      "internalType": "euint64"
+     },
+     {
+      "name": "covered",
+      "type": "bytes32",
+      "internalType": "ebool"
+     }
+    ]
    }
   ],
   "stateMutability": "view"
  },
  {
   "type": "function",
-  "name": "withdrawProceeds",
+  "name": "transferUnits",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   },
+   {
+    "name": "to",
+    "type": "address",
+    "internalType": "address"
+   },
+   {
+    "name": "encryptedAmount",
+    "type": "bytes32",
+    "internalType": "externalEuint64"
+   },
+   {
+    "name": "inputProof",
+    "type": "bytes",
+    "internalType": "bytes"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "withdrawCash",
   "inputs": [
    {
     "name": "id",
@@ -399,7 +791,76 @@
  },
  {
   "type": "event",
-  "name": "CouponClaimed",
+  "name": "CashAdded",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "indexed": true,
+    "internalType": "uint256"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "CashWithdrawn",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "indexed": true,
+    "internalType": "uint256"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "Checked",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "indexed": true,
+    "internalType": "uint256"
+   },
+   {
+    "name": "check",
+    "type": "uint8",
+    "indexed": true,
+    "internalType": "uint8"
+   },
+   {
+    "name": "prices",
+    "type": "uint64[]",
+    "indexed": false,
+    "internalType": "uint64[]"
+   },
+   {
+    "name": "level",
+    "type": "uint32",
+    "indexed": false,
+    "internalType": "uint32"
+   },
+   {
+    "name": "couponBps",
+    "type": "uint32",
+    "indexed": false,
+    "internalType": "uint32"
+   },
+   {
+    "name": "ended",
+    "type": "bool",
+    "indexed": false,
+    "internalType": "bool"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "CouponsClaimed",
   "inputs": [
    {
     "name": "id",
@@ -414,10 +875,23 @@
     "internalType": "address"
    },
    {
-    "name": "period",
-    "type": "uint16",
+    "name": "upToCheck",
+    "type": "uint8",
     "indexed": false,
-    "internalType": "uint16"
+    "internalType": "uint8"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "CoverChecked",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "indexed": true,
+    "internalType": "uint256"
    }
   ],
   "anonymous": false
@@ -449,19 +923,6 @@
  },
  {
   "type": "event",
-  "name": "Funded",
-  "inputs": [
-   {
-    "name": "id",
-    "type": "uint256",
-    "indexed": true,
-    "internalType": "uint256"
-   }
-  ],
-  "anonymous": false
- },
- {
-  "type": "event",
   "name": "Issued",
   "inputs": [
    {
@@ -480,12 +941,6 @@
     "name": "auditor",
     "type": "address",
     "indexed": true,
-    "internalType": "address"
-   },
-   {
-    "name": "token",
-    "type": "address",
-    "indexed": false,
     "internalType": "address"
    }
   ],
@@ -512,7 +967,45 @@
  },
  {
   "type": "event",
-  "name": "ProceedsWithdrawn",
+  "name": "Redeemed",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "indexed": true,
+    "internalType": "uint256"
+   },
+   {
+    "name": "investor",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "StartPrices",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "indexed": true,
+    "internalType": "uint256"
+   },
+   {
+    "name": "prices",
+    "type": "uint64[]",
+    "indexed": false,
+    "internalType": "uint64[]"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "StockPledged",
   "inputs": [
    {
     "name": "id",
@@ -525,7 +1018,33 @@
  },
  {
   "type": "event",
-  "name": "Redeemed",
+  "name": "StockPrice",
+  "inputs": [
+   {
+    "name": "price",
+    "type": "uint64",
+    "indexed": false,
+    "internalType": "uint64"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "StockReleased",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "indexed": true,
+    "internalType": "uint256"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "StockTaken",
   "inputs": [
    {
     "name": "id",
@@ -575,8 +1094,53 @@
   "anonymous": false
  },
  {
+  "type": "event",
+  "name": "UnitsTransferred",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "indexed": true,
+    "internalType": "uint256"
+   },
+   {
+    "name": "from",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   },
+   {
+    "name": "to",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "error",
+  "name": "AlreadyRedeemed",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "BadPrices",
+  "inputs": []
+ },
+ {
   "type": "error",
   "name": "BadTerms",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "CollectCouponsFirst",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "Ended",
   "inputs": []
  },
  {
@@ -586,17 +1150,27 @@
  },
  {
   "type": "error",
+  "name": "NoStockCollateral",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "NotEnded",
+  "inputs": []
+ },
+ {
+  "type": "error",
   "name": "NotIssuer",
   "inputs": []
  },
  {
   "type": "error",
-  "name": "NotMatured",
+  "name": "NotOperator",
   "inputs": []
  },
  {
   "type": "error",
-  "name": "NotOperator",
+  "name": "NotReporter",
   "inputs": []
  },
  {
@@ -628,6 +1202,11 @@
  {
   "type": "error",
   "name": "SubscriptionOpen",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "TooEarly",
   "inputs": []
  },
  {

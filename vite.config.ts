@@ -8,4 +8,7 @@ export default defineConfig({
   build: { outDir: '../dist', emptyOutDir: true, target: 'es2022' },
   worker: { format: 'es' },
   optimizeDeps: { exclude: ['@zama-fhe/sdk'] },
+  // Local runs read market data from the live site (the Worker serves these paths in production).
+  server: { proxy: { '/api': { target: 'https://bnb.notes.markets', changeOrigin: true } } },
+  preview: { proxy: { '/api': { target: 'https://bnb.notes.markets', changeOrigin: true } } },
 });

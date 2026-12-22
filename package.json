@@ -2,17 +2,20 @@
   "name": "sealed-notes",
   "private": true,
   "type": "module",
-  "description": "Sealed-book structured notes: confidential positions and payouts on BNB Chain with Zama FHE",
+  "description": "Sealed-book structured notes on stock tokens: confidential positions, payouts and collateral on BNB Chain with Zama FHE",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "build:contracts": "forge build && node -e \"const fs=require('fs');fs.writeFileSync('web/src/abi.json',JSON.stringify(JSON.parse(fs.readFileSync(process.env.ARTIFACT||'/data/sealed/out/SealedNotes.sol/SealedNotes.json')).abi,null,1))\"",
+    "build:contracts": "forge build && node scripts/abi.mjs",
     "deploy": "node scripts/deploy.mjs",
     "e2e": "node scripts/e2e.mjs",
     "dev": "vite",
     "build": "vite build",
-    "check:browser": "node scripts/browser-check.mjs"
+    "check:browser": "node scripts/browser-check.mjs",
+    "test": "forge test && node --test test/payoff.test.ts && tsc --noEmit",
+    "keeper": "node keeper/run.ts",
+    "site:deploy": "vite build && CLOUDFLARE_ACCOUNT_ID=325f8b322c30ee0f5460cfdaef82ecf5 wrangler deploy"
   },
   "dependencies": {
     "@fhevm/solidity": "0.14.9",
@@ -20,6 +23,7 @@
     "viem": "^2.47.1"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
