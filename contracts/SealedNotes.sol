@@ -4,13 +4,8 @@ pragma solidity ^0.8.27;
 import {FHE, euint64, ebool, externalEuint64} from "@fhevm/solidity/lib/FHE.sol";
 import {ZamaBscConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 import {Payoff} from "./Payoff.sol";
-
-/// The part of an ERC-7984 confidential token this contract uses.
-interface IConfidentialToken {
-    function confidentialTransfer(address to, euint64 amount) external returns (euint64 transferred);
-    function confidentialTransferFrom(address from, address to, euint64 amount) external returns (euint64 transferred);
-    function isOperator(address holder, address spender) external view returns (bool);
-}
+import {IConfidentialToken, IStockPool, Terms, Progress, Sealed, Checks, DefaultPay, Holding, SealedLib, NotIssuer, NotReporter, BadTerms, BadPrices, SubscriptionClosed, SubscriptionOpen, NotOperator, NothingDue, NotEnded, Ended, NoHolding, AlreadyRedeemed, CollectCouponsFirst, NoStockCollateral, TooEarly, NoStockDelivery, NotFunded, Defaulted, NotDefaulted} from "./SealedTypes.sol";
+import {SealedCycle} from "./SealedCycle.sol";
 
 /**
  * Sealed-book structured notes on stock tokens.
@@ -24,123 +19,70 @@ interface IConfidentialToken {
  *
  * WHO CAN READ WHAT:
  *   - an investor: their own holding, payments received and any amount still owed to them;
- *   - the issuer: the totals only (raised, cash, collateral, total owed), never one investor's size;
+ *   - the issuer: the totals only, and only once the book has closed, so no single subscription can be told
+ *     from a change in the total;
  *   - the note's auditor, named at issuance: everything above, for that note;
+ *   - the note's alert service, if the issuer named one: each investor's figures, to email them their payments;
  *   - anyone an investor chooses to show their own figures to (discloseTo);
- *   - everyone: one yes/no answer, "is this note fully covered?", computed on the encrypted figures (checkCover).
+ *   - everyone: the yes/no answers "is the collateral enough?" and "is this payment funded?".
  *
- * COLLATERAL. Subscriptions are held by the note, not sent to the issuer. The issuer may lock a confidential stock
- * token as collateral, counted at its latest price less a public haircut. The issuer can take cash out (or take
- * stock back) only while cash + counted stock still covers what investors are due; the contract checks that on the
- * encrypted figures and moves nothing if it would not hold.
+ * THE CYCLE is the one notes.markets runs for every note (docs/NOTE-ECONOMICS.md of the main product):
+ *   - Subscriptions are the issuer's money: the issuer takes them once the book has closed.
+ *   - What keeps the promise is collateral the issuer pledges into the note's escrow: the confidential stock token,
+ *     counted at its latest price less a public haircut, plus any cash in escrow. It must cover a public ratio of
+ *     the amount sold. Anyone can ask for that test (checkMargin); a failed one opens a margin call, and one still
+ *     failing after the grace period is a default.
+ *   - Each check fixes what the period owes per unit. The issuer funds it into escrow before the payment date
+ *     (the check plus the settlement lag). Anyone can then ask "is it funded?" (checkFunded). Funded: holders
+ *     collect from escrow. Not funded: the payment is missed and the grace period runs; still unfunded after it,
+ *     the note defaults.
+ *   - On a default the holders are paid what they are owed and no more, pro rata: escrow cash first, then the
+ *     stock at its market price; the rest goes back to the issuer. Only then do the escrow totals become public.
+ *   - After the final payment is funded the issuer takes the collateral back.
+ * The yes/no answers are computed on the encrypted figures. Only the answer is decrypted, by Zama's key service,
+ * and the contract checks that service's signatures before it acts on it.
  *
- * PAYMENTS are "in full or nothing": if the note's cash cannot cover one, nothing moves and the amount is added to
- * the investor's encrypted `owed` figure. After the note has ended, an investor still owed money can take locked
- * stock for it at the latest price.
+ * DELIVERY IN STOCK. A note written on the collateral stock token alone may offer delivery: when it ends below its
+ * barrier, an investor can take the redemption as stock at the final price (holding / start price shares) instead
+ * of cash. The shares come from the note's locked stock; if that is short, the note buys them from the pool with
+ * its cash. Either way the amounts stay encrypted.
  */
 contract SealedNotes is ZamaBscConfig {
     uint256 private constant ONE = 10_000;
-
-    /// The public terms of a note, fixed at issuance.
-    struct Terms {
-        IConfidentialToken token; // the confidential stablecoin the note is paid in
-        address auditor; // may be address(0): no auditor
-        uint64 cap; // most the note may raise, token units
-        uint32[] feeds; // 1 to 3 price feed numbers (Atlas): the stock tokens the note is written on
-        uint16 couponBps;
-        uint16 couponBarrierBps;
-        uint16 autocallBps;
-        uint8 autocallFrom;
-        uint16 knockInBps;
-        bool memoryCoupon;
-        uint8 periods;
-        uint48 subscribeUntil; // subscriptions close; start prices are taken
-        uint32 periodSeconds; // time between checks
-        uint16 stockHaircutBps; // share of pledged stock's value that counts as cover; 0 = cash collateral only
-    }
-
-    /// The public state of a note.
-    struct Progress {
-        address issuer;
-        uint32 subscribers;
-        uint64[] strikes; // start prices, 6 decimals; empty until taken
-        uint32[] levels; // worst performer's level at each check done
-        uint32[] cumCouponBps; // coupons per unit paid up to each check; [0] = 0
-        uint8 missed; // coupons missed and not yet made up (memory)
-        bool ended;
-        uint16 redemptionBps; // what each unit is redeemed at, once ended
-        uint48 endedAt;
-        bool totalRevealed;
-        uint48 coverCheckedAt;
-    }
-
-    struct Sealed {
-        euint64 raised;
-        euint64 cash; // held by the note: subscriptions and whatever the issuer added
-        euint64 outstanding; // units not yet redeemed
-        euint64 owedTotal; // due to investors and not paid
-        euint64 stock; // stock token locked as collateral
-        euint64 withdrawn; // cash the issuer has taken
-        ebool covered; // result of the last cover check (public once checked)
-    }
-
-    struct Holding {
-        euint64 units;
-        euint64 received; // cash paid so far
-        euint64 owed; // due but not paid, because the note's cash was short
-        euint64 stockReceived; // collateral stock taken for owed amounts
-        uint8 claimedObs; // coupons collected up to this check
-        bool subscribed;
-        bool redeemed;
-    }
 
     /// The only address that may write prices (the keeper: Atlas price, confirmed by CoinMarketCap).
     address public immutable reporter;
     /// The confidential stock token accepted as collateral, and the price feed that values it.
     IConfidentialToken public immutable stockToken;
     uint32 public immutable stockFeed;
-    uint64 public stockPrice; // 6 decimals
-    uint48 public stockPriceAt;
+    /// The stock token's market: where its price is written, and where a note buys stock it has to deliver.
+    IStockPool public immutable pool;
 
     Terms[] private _terms;
     Progress[] private _progress;
     Sealed[] private _sealed;
     mapping(uint256 => mapping(address => Holding)) private _holdings;
     mapping(uint256 => address[]) private _investors;
+    mapping(uint256 => Checks) private _checks;
+    mapping(uint256 => DefaultPay) private _defaults;
 
     event Issued(uint256 indexed id, address indexed issuer, address indexed auditor);
     event Subscribed(uint256 indexed id, address indexed investor);
     event StartPrices(uint256 indexed id, uint64[] prices);
     event Checked(uint256 indexed id, uint8 indexed check, uint64[] prices, uint32 level, uint32 couponBps, bool ended);
-    event StockPrice(uint64 price);
-    event CashAdded(uint256 indexed id);
-    event StockPledged(uint256 indexed id);
-    event CashWithdrawn(uint256 indexed id);
-    event StockReleased(uint256 indexed id);
-    event CoverChecked(uint256 indexed id);
+    /// The business events of the main product, with its codes: 1 collateral pledged, 2 collateral released,
+    /// 3 funding deposited, 4 margin call, 5 margin call cured, 6 payment made, 7 payment missed, 8 defaulted.
+    event Milestone(uint256 indexed id, uint8 indexed code, uint8 check, address actor);
+    event ProceedsTaken(uint256 indexed id);
+    event FundedAsked(uint256 indexed id, uint8 upToCheck);
+    event MarginAsked(uint256 indexed id);
+    event DefaultSettled(uint256 indexed id, uint16 cashBps, uint16 stockBps, uint64 cents);
     event CouponsClaimed(uint256 indexed id, address indexed investor, uint8 upToCheck);
     event Redeemed(uint256 indexed id, address indexed investor);
     event OwedSettled(uint256 indexed id, address indexed investor);
-    event StockTaken(uint256 indexed id, address indexed investor);
     event UnitsTransferred(uint256 indexed id, address indexed from, address indexed to);
     event Disclosed(uint256 indexed id, address indexed investor, address indexed viewer);
     event TotalRevealed(uint256 indexed id);
-
-    error NotIssuer();
-    error NotReporter();
-    error BadTerms();
-    error BadPrices();
-    error SubscriptionClosed();
-    error SubscriptionOpen();
-    error NotOperator();
-    error NothingDue();
-    error NotEnded();
-    error Ended();
-    error NoHolding();
-    error AlreadyRedeemed();
-    error CollectCouponsFirst();
-    error NoStockCollateral();
-    error TooEarly();
 
     modifier onlyIssuer(uint256 id) {
         if (msg.sender != _progress[id].issuer) revert NotIssuer();
@@ -152,10 +94,11 @@ contract SealedNotes is ZamaBscConfig {
         _;
     }
 
-    constructor(address reporter_, IConfidentialToken stockToken_, uint32 stockFeed_) {
+    constructor(address reporter_, IConfidentialToken stockToken_, uint32 stockFeed_, IStockPool pool_) {
         reporter = reporter_;
         stockToken = stockToken_;
         stockFeed = stockFeed_;
+        pool = pool_;
     }
 
     // ---------------------------------------------------------------- issue
@@ -174,8 +117,15 @@ contract SealedNotes is ZamaBscConfig {
             t.periodSeconds == 0 ||
             t.subscribeUntil <= block.timestamp ||
             t.stockHaircutBps > ONE ||
-            // every payment is units x (at most 100% + all coupons): it must fit 64 bits
-            uint256(t.cap) * (ONE + maxCoupons) > type(uint64).max
+            t.grace > 7 days ||
+            // a payment's deadline must fall before the next check
+            uint256(t.settlementLag) + t.grace >= t.periodSeconds ||
+            uint256(t.cap) * t.collateralRatioBps > type(uint64).max ||
+            // delivery in stock: only for a note on the stock token alone, paid in the pool's stablecoin
+            (t.stockDelivery && (t.feeds.length != 1 || t.feeds[0] != stockFeed || t.token != pool.cash())) ||
+            // a payment is units x (at most 100% + all coupons), and x 100 when it is worked out in stock: both must
+            // fit 64 bits
+            uint256(t.cap) * (ONE + maxCoupons) * 100 > type(uint64).max
         ) revert BadTerms();
 
         id = _terms.length;
@@ -184,13 +134,15 @@ contract SealedNotes is ZamaBscConfig {
         p.issuer = msg.sender;
         p.cumCouponBps.push(0);
         Sealed storage s = _sealed.push();
-        s.raised = FHE.asEuint64(0);
+        s.raised = SealedLib.zero();
+        s.proceeds = s.raised;
         s.cash = s.raised;
         s.outstanding = s.raised;
-        s.owedTotal = s.raised;
+        s.due = s.raised;
         s.stock = s.raised;
-        s.withdrawn = s.raised;
         _total(id, s.raised);
+        // The pool takes the note's cash only inside buyFor, for an amount this contract names.
+        if (t.stockDelivery) t.token.setOperator(address(pool), type(uint48).max);
         emit Issued(id, msg.sender, t.auditor);
     }
 
@@ -205,7 +157,7 @@ contract SealedNotes is ZamaBscConfig {
         if (!t.token.isOperator(msg.sender, address(this))) revert NotOperator();
 
         euint64 amount = FHE.fromExternal(encryptedAmount, inputProof);
-        euint64 accepted = FHE.select(FHE.le(FHE.add(s.raised, amount), t.cap), amount, FHE.asEuint64(0));
+        euint64 accepted = FHE.select(FHE.le(FHE.add(s.raised, amount), t.cap), amount, SealedLib.zero());
         FHE.allowTransient(accepted, address(t.token));
         // What actually moved: zero if the investor's balance was short.
         euint64 moved = t.token.confidentialTransferFrom(msg.sender, address(this), accepted);
@@ -214,10 +166,10 @@ contract SealedNotes is ZamaBscConfig {
         h.units = FHE.add(h.units, moved);
         _mine(id, h.units, msg.sender);
 
-        s.raised = _total(id, FHE.add(s.raised, moved));
-        s.cash = _total(id, FHE.add(s.cash, moved));
-        s.outstanding = _total(id, FHE.add(s.outstanding, moved));
-        if (_progress[id].totalRevealed) FHE.makePubliclyDecryptable(s.raised);
+        // The issuer reads these only once the book has closed (see report).
+        s.raised = _book(id, FHE.add(s.raised, moved));
+        s.proceeds = _book(id, FHE.add(s.proceeds, moved));
+        s.outstanding = _book(id, FHE.add(s.outstanding, moved));
         emit Subscribed(id, msg.sender);
     }
 
@@ -231,13 +183,17 @@ contract SealedNotes is ZamaBscConfig {
     function report(uint256 id, uint64[] calldata prices) external onlyReporter {
         Terms storage t = _terms[id];
         Progress storage p = _progress[id];
-        if (p.ended) revert Ended();
+        if (p.ended || p.defaulted) revert Ended();
         if (prices.length != t.feeds.length) revert BadPrices();
         for (uint256 i = 0; i < prices.length; i++) if (prices[i] == 0) revert BadPrices();
         if (block.timestamp < t.subscribeUntil) revert TooEarly();
 
         if (p.strikes.length == 0) {
             p.strikes = prices;
+            Sealed storage b = _sealed[id];
+            _total(id, b.raised);
+            _total(id, b.proceeds);
+            _total(id, b.outstanding);
             emit StartPrices(id, prices);
             return;
         }
@@ -253,74 +209,49 @@ contract SealedNotes is ZamaBscConfig {
             p.ended = true;
             p.redemptionBps = redemptionBps;
             p.endedAt = uint48(block.timestamp);
+            p.finalPrice = prices[0];
+        }
+        // What this check owes every unit still outstanding is added to the note's dues.
+        uint64 owes = coupon + (ended ? redemptionBps : 0);
+        if (owes > 0) {
+            Sealed storage s = _sealed[id];
+            s.due = _total(id, FHE.add(s.due, SealedLib.scale(s.outstanding, owes, uint64(ONE))));
         }
         emit Checked(id, k, prices, level, coupon, ended);
     }
 
-    /// The keeper writes the collateral stock token's price (6 decimals).
-    function reportStockPrice(uint64 price) external onlyReporter {
-        if (price == 0) revert BadPrices();
-        stockPrice = price;
-        stockPriceAt = uint48(block.timestamp);
-        emit StockPrice(price);
-    }
-
     // --------------------------------------------------------------- issuer
 
-    /// The issuer adds cash to the note (for coupons, or as cash collateral).
+    /// The issuer takes the subscriptions, once the book has closed.
+    function withdrawProceeds(uint256 id) external onlyIssuer(id) {
+        SealedCycle.withdrawProceeds(id, _terms[id], _progress[id], _sealed[id]);
+    }
+
+    /// The issuer puts cash into escrow: to fund a payment before it falls due, or as cash collateral. It leaves
+    /// escrow only to holders, or back to the issuer when the note is over.
     function addCash(uint256 id, externalEuint64 encryptedAmount, bytes calldata inputProof) external onlyIssuer(id) {
         Terms storage t = _terms[id];
         Sealed storage s = _sealed[id];
-        if (!t.token.isOperator(msg.sender, address(this))) revert NotOperator();
-        euint64 amount = FHE.fromExternal(encryptedAmount, inputProof);
-        FHE.allowTransient(amount, address(t.token));
-        euint64 moved = t.token.confidentialTransferFrom(msg.sender, address(this), amount);
+        if (_progress[id].defaulted) revert Defaulted();
+        euint64 moved = _pull(t.token, encryptedAmount, inputProof);
         s.cash = _total(id, FHE.add(s.cash, moved));
-        emit CashAdded(id);
+        emit Milestone(id, 3, uint8(_progress[id].levels.length), msg.sender);
     }
 
-    /// The issuer locks stock tokens as collateral.
+    /// The issuer pledges stock tokens into escrow as collateral.
     function pledgeStock(uint256 id, externalEuint64 encryptedAmount, bytes calldata inputProof) external onlyIssuer(id) {
         Sealed storage s = _sealed[id];
+        if (_progress[id].defaulted) revert Defaulted();
         if (_terms[id].stockHaircutBps == 0) revert NoStockCollateral();
-        if (!stockToken.isOperator(msg.sender, address(this))) revert NotOperator();
-        euint64 amount = FHE.fromExternal(encryptedAmount, inputProof);
-        FHE.allowTransient(amount, address(stockToken));
-        euint64 moved = stockToken.confidentialTransferFrom(msg.sender, address(this), amount);
+        euint64 moved = _pull(stockToken, encryptedAmount, inputProof);
         s.stock = _total(id, FHE.add(s.stock, moved));
-        emit StockPledged(id);
+        emit Milestone(id, 1, uint8(_progress[id].levels.length), msg.sender);
     }
 
-    /// The issuer takes all the cash the note does not need: whatever is above what investors are due, counting
-    /// the locked stock at its haircut. Nothing moves if the note would no longer be covered.
-    function withdrawCash(uint256 id) external onlyIssuer(id) {
-        Terms storage t = _terms[id];
-        Sealed storage s = _sealed[id];
-        if (block.timestamp < t.subscribeUntil) revert SubscriptionOpen();
-
-        euint64 cover = FHE.add(s.cash, _stockValue(id, s.stock));
-        euint64 due = FHE.add(s.outstanding, s.owedTotal);
-        euint64 free = FHE.select(FHE.ge(cover, due), FHE.sub(cover, due), FHE.asEuint64(0));
-        euint64 amount = FHE.min(free, s.cash);
-        FHE.allowTransient(amount, address(t.token));
-        euint64 moved = t.token.confidentialTransfer(msg.sender, amount);
-        s.cash = _total(id, FHE.sub(s.cash, moved));
-        s.withdrawn = _total(id, FHE.add(s.withdrawn, moved));
-        emit CashWithdrawn(id);
-    }
-
-    /// The issuer takes locked stock back. Nothing moves unless the note stays covered without it.
-    function releaseStock(uint256 id, externalEuint64 encryptedAmount, bytes calldata inputProof) external onlyIssuer(id) {
-        Sealed storage s = _sealed[id];
-        euint64 amount = FHE.fromExternal(encryptedAmount, inputProof);
-        ebool has = FHE.le(amount, s.stock);
-        euint64 left = FHE.select(has, FHE.sub(s.stock, amount), s.stock);
-        ebool stillCovered = FHE.ge(FHE.add(s.cash, _stockValue(id, left)), FHE.add(s.outstanding, s.owedTotal));
-        euint64 release = FHE.select(FHE.and(has, stillCovered), amount, FHE.asEuint64(0));
-        FHE.allowTransient(release, address(stockToken));
-        euint64 moved = stockToken.confidentialTransfer(msg.sender, release);
-        s.stock = _total(id, FHE.sub(s.stock, moved));
-        emit StockReleased(id);
+    /// After the final payment is funded: the collateral, and any escrow cash above what holders have still to
+    /// collect, go back to the issuer.
+    function release(uint256 id) external onlyIssuer(id) {
+        SealedCycle.release(id, _terms[id], _progress[id], _sealed[id], stockToken);
     }
 
     /// The issuer may publish the total raised once subscriptions have closed. Individual sizes stay private.
@@ -331,102 +262,114 @@ contract SealedNotes is ZamaBscConfig {
         emit TotalRevealed(id);
     }
 
-    // ---------------------------------------------------------- cover check
+    // ------------------------------------------------- margin, funding, default
+    // The logic is in SealedCycle (a linked library: this contract would otherwise pass the size limit).
 
-    /// Anyone may ask, once subscriptions have closed: do the note's cash and counted stock cover what investors
-    /// are due? The answer is computed on the encrypted figures and only the yes/no is made public.
-    function checkCover(uint256 id) external {
-        Sealed storage s = _sealed[id];
-        if (block.timestamp < _terms[id].subscribeUntil) revert SubscriptionOpen();
-        ebool covered = FHE.ge(FHE.add(s.cash, _stockValue(id, s.stock)), FHE.add(s.outstanding, s.owedTotal));
-        FHE.allowThis(covered);
-        FHE.makePubliclyDecryptable(covered);
-        s.covered = covered;
-        _progress[id].coverCheckedAt = uint48(block.timestamp);
-        emit CoverChecked(id);
+    /// Anyone may ask, while the note runs: does the escrow (stock at its haircut, plus cash) cover the required
+    /// share of the amount sold? The test runs on the encrypted figures; only its yes/no is decrypted.
+    function checkMargin(uint256 id) external {
+        SealedCycle.checkMargin(id, _terms[id], _progress[id], _sealed[id], _checks[id], pool.price());
+    }
+
+    /// The answer to checkMargin, with the key service's proof. Not enough: a margin call opens, and a test still
+    /// failing after the grace period is a default. Enough again: the call is cured.
+    function confirmMargin(uint256 id, bool enough, bytes calldata proof) external {
+        SealedCycle.confirmMargin(id, _terms[id], _progress[id], _sealed[id], _checks[id], enough, proof);
+    }
+
+    /// Anyone may ask, from a payment date on: does the escrow cash cover everything the checks so far have fixed?
+    function checkFunded(uint256 id) external {
+        SealedCycle.checkFunded(id, _terms[id], _progress[id], _sealed[id], _checks[id]);
+    }
+
+    /// The answer to checkFunded, with the key service's proof. Funded: holders may collect. Not funded: the
+    /// payment is missed; a test still failing after the grace period is a default.
+    function confirmFunded(uint256 id, bool funded, bytes calldata proof) external {
+        SealedCycle.confirmFunded(id, _terms[id], _progress[id], _sealed[id], _checks[id], funded, proof);
+    }
+
+    /// After a default: the escrow's cash and stock and the total owed, with the key service's proof. Fixes how
+    /// every holder is paid: cash first, then stock at its market price (no haircut), never more than owed; the
+    /// rest is the issuer's.
+    function settleDefault(uint256 id, uint64 cash, uint64 stock, uint64 owed, bytes calldata proof) external {
+        SealedCycle.settleDefault(id, _progress[id], _sealed[id], _checks[id], _defaults[id], cash, stock, owed, proof, pool.price());
+    }
+
+    /// A holder of a defaulted note takes their share: what they are owed, split as settleDefault fixed.
+    function claimDefault(uint256 id) external {
+        Holding storage h = _holdings[id][msg.sender];
+        if (!h.subscribed) revert NoHolding();
+        SealedCycle.claimDefault(id, _terms[id], _progress[id], _sealed[id], _defaults[id], h, stockToken);
+    }
+
+    /// After a default is settled: the issuer takes back what the holders are not owed.
+    function reclaim(uint256 id) external onlyIssuer(id) {
+        SealedCycle.reclaim(id, _terms[id], _progress[id], _sealed[id], _defaults[id], stockToken);
     }
 
     // ------------------------------------------------------------- investor
 
-    /// Collect every coupon earned since the investor last collected: holding x the public coupons per unit.
+    /// Collect every coupon whose payment was found funded since the investor last collected: holding x the public
+    /// coupons per unit, from escrow.
     function claimCoupons(uint256 id) external {
         Progress storage p = _progress[id];
         Holding storage h = _holdings[id][msg.sender];
         if (!h.subscribed) revert NoHolding();
         if (h.redeemed) revert AlreadyRedeemed();
-        uint8 done = uint8(p.levels.length);
+        if (p.defaulted) revert Defaulted();
+        uint8 done = p.paidThrough;
         uint32 bps = p.cumCouponBps[done] - p.cumCouponBps[h.claimedObs];
         if (bps == 0) revert NothingDue();
         h.claimedObs = done;
-        _pay(id, h, msg.sender, FHE.div(FHE.mul(h.units, uint64(bps)), uint64(ONE)));
+        _pay(id, h, SealedLib.scale(h.units, uint64(bps), uint64(ONE)));
         emit CouponsClaimed(id, msg.sender, done);
     }
 
-    /// After the note has ended (early or at maturity): any coupons not yet collected plus the redemption amount,
+    /// After the note has ended (early or at maturity) and its final payment was found funded: any coupons not yet collected plus the redemption amount,
     /// which is the holding in full or, below the barrier, the holding x the worst performer's level.
     function redeem(uint256 id) external {
+        _redeem(id, false);
+    }
+
+    /// The same, with the redemption taken as stock at the final price (holding / start price shares). Offered by
+    /// notes with delivery, when they end below the barrier. Coupons not yet collected are still paid in cash.
+    function redeemInStock(uint256 id) external {
+        if (!_terms[id].stockDelivery || _progress[id].redemptionBps >= ONE) revert NoStockDelivery();
+        _redeem(id, true);
+    }
+
+    function _redeem(uint256 id, bool inStock) private {
         Progress storage p = _progress[id];
         Sealed storage s = _sealed[id];
         Holding storage h = _holdings[id][msg.sender];
         if (!h.subscribed) revert NoHolding();
         if (!p.ended) revert NotEnded();
+        if (p.defaulted) revert Defaulted();
         if (h.redeemed) revert AlreadyRedeemed();
         uint8 done = uint8(p.levels.length);
-        uint32 bps = p.cumCouponBps[done] - p.cumCouponBps[h.claimedObs] + p.redemptionBps;
+        if (p.paidThrough != done) revert NotFunded();
+        uint32 couponBps = p.cumCouponBps[done] - p.cumCouponBps[h.claimedObs];
         h.claimedObs = done;
         h.redeemed = true;
 
         euint64 units = h.units;
         s.outstanding = _total(id, FHE.sub(s.outstanding, units));
-        h.units = FHE.asEuint64(0);
+        h.units = SealedLib.zero();
         _mine(id, h.units, msg.sender);
-        _pay(id, h, msg.sender, FHE.div(FHE.mul(units, uint64(bps)), uint64(ONE)));
+        if (!inStock) {
+            _pay(id, h, SealedLib.scale(units, uint64(couponBps + p.redemptionBps), uint64(ONE)));
+        } else {
+            if (couponBps > 0) _pay(id, h, SealedLib.scale(units, uint64(couponBps), uint64(ONE)));
+            SealedCycle.deliver(_terms[id], p, s, h, units, stockToken, pool);
+        }
         emit Redeemed(id, msg.sender);
     }
 
-    /// Collect what is owed from earlier short payments, once the note has the cash. In full or not at all.
+    /// Collect in cash a delivery in stock that could not be made. In full or not at all.
     function settleOwed(uint256 id) external {
-        Terms storage t = _terms[id];
-        Sealed storage s = _sealed[id];
         Holding storage h = _holdings[id][msg.sender];
         if (!h.subscribed) revert NoHolding();
-
-        euint64 due = h.owed;
-        euint64 payable_ = FHE.select(FHE.le(due, s.cash), due, FHE.asEuint64(0));
-        FHE.allowTransient(payable_, address(t.token));
-        euint64 paid = t.token.confidentialTransfer(msg.sender, payable_);
-        s.cash = _total(id, FHE.sub(s.cash, paid));
-        s.owedTotal = _total(id, FHE.sub(s.owedTotal, paid));
-        h.received = _mine(id, FHE.add(h.received, paid), msg.sender);
-        h.owed = _mine(id, FHE.sub(due, paid), msg.sender);
-        emit OwedSettled(id, msg.sender);
-    }
-
-    /// Once the note has ended and one more period has passed: an investor still owed money takes locked stock for
-    /// it, valued at the latest price. In full or not at all.
-    function takeStock(uint256 id) external {
-        Terms storage t = _terms[id];
-        Progress storage p = _progress[id];
-        Sealed storage s = _sealed[id];
-        Holding storage h = _holdings[id][msg.sender];
-        if (!h.subscribed) revert NoHolding();
-        if (t.stockHaircutBps == 0 || stockPrice == 0) revert NoStockCollateral();
-        if (!p.ended) revert NotEnded();
-        if (block.timestamp < uint256(p.endedAt) + t.periodSeconds) revert TooEarly();
-
-        // owed (6 decimals of a dollar) / price = tokens (6 decimals): owed x 100 / price in cents.
-        euint64 tokens = FHE.div(FHE.mul(h.owed, 100), stockPrice / 10_000);
-        ebool can = FHE.le(tokens, s.stock);
-        euint64 give = FHE.select(can, tokens, FHE.asEuint64(0));
-        euint64 settled = FHE.select(can, h.owed, FHE.asEuint64(0));
-        FHE.allowTransient(give, address(stockToken));
-        stockToken.confidentialTransfer(msg.sender, give);
-
-        s.stock = _total(id, FHE.sub(s.stock, give));
-        s.owedTotal = _total(id, FHE.sub(s.owedTotal, settled));
-        h.owed = _mine(id, FHE.sub(h.owed, settled), msg.sender);
-        h.stockReceived = _mine(id, FHE.add(h.stockReceived, give), msg.sender);
-        emit StockTaken(id, msg.sender);
+        SealedCycle.settleOwed(id, _terms[id], _progress[id], _sealed[id], h);
     }
 
     /// Move part of a holding to another address; the size stays encrypted. Both sides must have collected the
@@ -436,7 +379,8 @@ contract SealedNotes is ZamaBscConfig {
         if (!from.subscribed) revert NoHolding();
         if (from.redeemed) revert AlreadyRedeemed();
         if (to == address(0) || to == msg.sender) revert BadTerms();
-        uint8 done = uint8(_progress[id].levels.length);
+        if (_progress[id].defaulted) revert Defaulted();
+        uint8 done = _progress[id].paidThrough;
         if (_progress[id].cumCouponBps[done] != _progress[id].cumCouponBps[from.claimedObs]) revert CollectCouponsFirst();
 
         Holding storage dest = _holdings[id][to];
@@ -450,7 +394,7 @@ contract SealedNotes is ZamaBscConfig {
         dest.claimedObs = done;
 
         euint64 amount = FHE.fromExternal(encryptedAmount, inputProof);
-        euint64 moved = FHE.select(FHE.le(amount, from.units), amount, FHE.asEuint64(0));
+        euint64 moved = FHE.select(FHE.le(amount, from.units), amount, SealedLib.zero());
         from.units = _mine(id, FHE.sub(from.units, moved), msg.sender);
         dest.units = _mine(id, FHE.add(dest.units, moved), to);
         emit UnitsTransferred(id, msg.sender, to);
@@ -482,13 +426,14 @@ contract SealedNotes is ZamaBscConfig {
         return _progress[id];
     }
 
-    /// Encrypted totals: readable by the issuer and the auditor (`raised` by anyone once revealed, `covered` by
-    /// anyone once checked).
+    /// Encrypted totals: readable by the auditor, and by the issuer once the book has closed (`raised` by anyone
+    /// once revealed; cash and stock by anyone after a default).
     function totals(uint256 id) external view returns (Sealed memory) {
         return _sealed[id];
     }
 
-    /// Encrypted figures of one investor: readable by that investor, the auditor and anyone they disclosed to.
+    /// Encrypted figures of one investor: readable by that investor, the auditor, the alert service and anyone they
+    /// disclosed to.
     function holdingOf(uint256 id, address investor) external view returns (Holding memory) {
         return _holdings[id][investor];
     }
@@ -496,6 +441,20 @@ contract SealedNotes is ZamaBscConfig {
     /// Who holds or held a note (public; the amounts are not).
     function investorsOf(uint256 id) external view returns (address[] memory) {
         return _investors[id];
+    }
+
+    /// The yes/no tests waiting for an answer (each readable by anyone), and the total owed after a default.
+    function checks(uint256 id) external view returns (Checks memory) {
+        return _checks[id];
+    }
+
+    function defaultPay(uint256 id) external view returns (DefaultPay memory) {
+        return _defaults[id];
+    }
+
+    /// When the payment of check `k` falls due: the check plus the settlement lag.
+    function paymentTime(uint256 id, uint8 k) external view returns (uint256) {
+        return SealedLib.paymentTime(_terms[id], k);
     }
 
     /// When check `k` (1 = first) falls due.
@@ -522,53 +481,44 @@ contract SealedNotes is ZamaBscConfig {
         h = _holdings[id][investor];
         if (h.subscribed) return h;
         h.subscribed = true;
-        h.units = FHE.asEuint64(0);
-        h.received = _mine(id, FHE.asEuint64(0), investor);
-        h.owed = _mine(id, FHE.asEuint64(0), investor);
-        h.stockReceived = _mine(id, FHE.asEuint64(0), investor);
+        h.units = SealedLib.zero();
+        h.received = _mine(id, SealedLib.zero(), investor);
+        h.owed = _mine(id, SealedLib.zero(), investor);
+        h.stockReceived = _mine(id, SealedLib.zero(), investor);
         _progress[id].subscribers += 1;
         _investors[id].push(investor);
     }
 
-    /// Locked stock counted as cover, in the note's currency: tokens x price x haircut.
-    function _stockValue(uint256 id, euint64 stock) private returns (euint64) {
-        uint64 centsCounted = uint64((uint256(stockPrice / 10_000) * _terms[id].stockHaircutBps) / ONE);
-        if (centsCounted == 0) return FHE.asEuint64(0);
-        return FHE.div(FHE.mul(stock, centsCounted), 100);
+    /// Pay `due` to the caller from escrow, in full or not at all. Escrow was found to cover every due before this
+    /// could be called, so "not at all" is a guard, not an expected outcome.
+    function _pay(uint256 id, Holding storage h, euint64 due) private {
+        Sealed storage s = _sealed[id];
+        euint64 paid = SealedLib.send(_terms[id].token, msg.sender, FHE.select(FHE.le(due, s.cash), due, SealedLib.zero()));
+        s.cash = _total(id, FHE.sub(s.cash, paid));
+        s.due = _total(id, FHE.sub(s.due, paid));
+        h.received = _mine(id, FHE.add(h.received, paid), msg.sender);
+        h.owed = _mine(id, FHE.add(h.owed, FHE.sub(due, paid)), msg.sender);
     }
 
-    /// Pay `due` to `to` from the note's cash, in full or not at all; record what was paid and what is still owed.
-    function _pay(uint256 id, Holding storage h, address to, euint64 due) private {
-        Terms storage t = _terms[id];
-        Sealed storage s = _sealed[id];
-        euint64 payable_ = FHE.select(FHE.le(due, s.cash), due, FHE.asEuint64(0));
-        FHE.allowTransient(payable_, address(t.token));
-        euint64 paid = t.token.confidentialTransfer(to, payable_);
-        euint64 short_ = FHE.sub(due, paid);
-
-        s.cash = _total(id, FHE.sub(s.cash, paid));
-        s.owedTotal = _total(id, FHE.add(s.owedTotal, short_));
-        h.received = _mine(id, FHE.add(h.received, paid), to);
-        h.owed = _mine(id, FHE.add(h.owed, short_), to);
+    /// Take an encrypted amount of a token from the caller, who must have made this contract an operator.
+    function _pull(IConfidentialToken token, externalEuint64 encryptedAmount, bytes calldata inputProof) private returns (euint64) {
+        if (!token.isOperator(msg.sender, address(this))) revert NotOperator();
+        euint64 amount = FHE.fromExternal(encryptedAmount, inputProof);
+        FHE.allowTransient(amount, address(token));
+        return token.confidentialTransferFrom(msg.sender, address(this), amount);
     }
 
     // An encrypted value is a new value after every change, so read access is granted again each time.
 
-    /// A note total: for the issuer and the auditor.
     function _total(uint256 id, euint64 v) private returns (euint64) {
-        FHE.allowThis(v);
-        FHE.allow(v, _progress[id].issuer);
-        address auditor = _terms[id].auditor;
-        if (auditor != address(0)) FHE.allow(v, auditor);
-        return v;
+        return SealedLib.total(v, _terms[id], _progress[id]);
     }
 
-    /// One investor's figure: for that investor and the auditor.
+    function _book(uint256 id, euint64 v) private returns (euint64) {
+        return SealedLib.book(v, _terms[id]);
+    }
+
     function _mine(uint256 id, euint64 v, address investor) private returns (euint64) {
-        FHE.allowThis(v);
-        FHE.allow(v, investor);
-        address auditor = _terms[id].auditor;
-        if (auditor != address(0)) FHE.allow(v, auditor);
-        return v;
+        return SealedLib.mine(v, _terms[id], investor);
     }
 }

@@ -1,0 +1,15 @@
+{
+  "chainId": 97,
+  "sealedNotes": "0x31814926e0562029ed12e2b71c70d67dfd739c5c",
+  "deployTx": "0x8c18f327fea05632826f44df45daddc45997f998abe366dc89430635ea57307f",
+  "block": 150098031,
+  "stockToken": "0x571bbfed5afe519e9b2bc2531a9e391c8b681fb5",
+  "stockSymbol": "cTSLAB",
+  "stockFeed": 933,
+  "pool": "0xd795e1c099347661c0a4cc4b23fbd2250e805897",
+  "cycleLibrary": "0xec0a809b60a8fb412a659a685ec030ec3fa1404f",
+  "reporter": "0xd8C1fc6c6A9940D206A0789647b87fF0BF6Dd489",
+  "reporterKey": "test-reporter",
+  "notifier": "0x47FA749b640bd3c02e89eBf7631dC36584D1E57f",
+  "deployer": "0x298afB9424188C7eA7c01556D8CAE6ff4768de0a"
+}

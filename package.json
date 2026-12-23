@@ -13,8 +13,10 @@
     "dev": "vite",
     "build": "vite build",
     "check:browser": "node scripts/browser-check.mjs",
-    "test": "forge test && node --test test/payoff.test.ts && tsc --noEmit",
+    "test": "forge test && node --test test/payoff.test.ts test/alerts.test.ts && tsc --noEmit",
     "keeper": "node keeper/run.ts",
+    "alerts": "node alerts/run.mjs",
+    "cycle": "node keeper/cycle.mjs",
     "site:deploy": "vite build && CLOUDFLARE_ACCOUNT_ID=325f8b322c30ee0f5460cfdaef82ecf5 wrangler deploy"
   },
   "dependencies": {

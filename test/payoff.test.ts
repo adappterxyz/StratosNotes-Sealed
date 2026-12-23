@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { backtest, observe, simulate, worstLevel, type Rule } from '../shared/payoff.ts';
-import { secondSourceHold, usMarketOpen } from '../shared/market.ts';
+import { disruptionHold, fixingReadings, median, secondSourceHold, usMarketOpen } from '../shared/market.ts';
 
 const rule = (memoryCoupon = true): Rule => ({ couponBps: 250, couponBarrierBps: 7000, autocallBps: 10000, autocallFrom: 2, knockInBps: 6000, memoryCoupon, periods: 4 });
 
@@ -53,4 +53,40 @@ test('second source: agreement, disagreement, stale, missing', () => {
   assert.equal(secondSourceHold(100, { price: 102.5, at: tue - 60 }, tue), null);
   assert.match(secondSourceHold(100, { price: 100, at: tue - 2000 }, tue)!, /old/);
   assert.match(secondSourceHold(100, undefined, tue)!, /no price/);
+});
+
+test('fixing: the median ignores a short spike; a violent move postpones, twice at most', () => {
+  const now = 1_800_000_000;
+  const cmc = [{ price: 99, at: now - 1500 }, { price: 400, at: now - 780 }, { price: 401, at: now - 480 }, { price: 402, at: now - 180 }];
+  // Atlas spikes to 420 for a moment: the fixing stays with the prices that held.
+  const spike = fixingReadings(420, cmc, now);
+  assert.deepEqual(spike, [420, 400, 401, 402]);
+  assert.equal(median(spike), 401);
+  assert.equal(median([400]), 400);
+  assert.equal(disruptionHold([400, 401, 402, 403], now, now), null);
+  assert.match(disruptionHold([400, 401, 402, 430], now - 60, now) ?? '', /postponed/);
+  assert.equal(disruptionHold([400, 401, 402, 430], now - 1800, now), null);
+});
+
+test('alert emails state the payment amounts', async () => {
+  const { checkEmail, defaultEmail, endedEmail, missedEmail, paidEmail } = await import('../shared/alert-emails.ts');
+  const note = { id: 3, symbols: ['TSLAB'], periods: 4, couponBarrierBps: 7000, knockInBps: 6000, stockDelivery: true, stockSymbol: 'cTSLAB' };
+  const coupon = checkEmail(note, 'https://x', 2, 9500, 500, 1_250_000000n);
+  assert.match(coupon.subject, /coupon of 62\.50 cUSDC ready to collect/);
+  assert.match(checkEmail(note, 'https://x', 1, 6500, 0, 1_250_000000n).subject, /no coupon at check 1/);
+  const ended = endedEmail(note, 'https://x', 4, 5000, 250, 5000, 400_000000n, 200_000000n);
+  assert.match(ended.subject, /ended: 210\.00 cUSDC to collect/);
+  assert.match(ended.text, /you can take 1\.0000 cTSLAB/);
+  assert.match(paidEmail(note, 'https://x', 30_000000n, 600_000000n, 0n).subject, /paid 30\.00 cUSDC, 600\.00 cUSDC still due in cash/);
+  // a missed coupon of 2.5% on 150: 3.75, with the end of the grace period
+  const missed = missedEmail(note, 'https://x', 1, 250, 150_000000n, 1_800_000_000);
+  assert.match(missed.subject, /payment of 3\.75 cUSDC missed/);
+  assert.match(missed.text, /until 2027-01-15 08:00 UTC/);
+  // a default: 150 units owed 102.5% each, paid 26.82% in cash and 73.18% in stock at 400.00, as the contract computes it
+  const dflt = defaultEmail(note, 'https://x', 10250, 150_000000n, 2682, 7318, 40000n);
+  assert.match(dflt.subject, /your share is 41\.24 cUSDC and 0\.2813 cTSLAB/);
+  assert.match(dflt.text, /You are owed 153\.75 cUSDC/);
+  assert.doesNotMatch(dflt.text, /is not paid/);
+  assert.match(defaultEmail(note, 'https://x', 10250, 150_000000n, 2682, 5000, 40000n).text, /23\.18% of what holders are owed is not paid/);
+  assert.match(paidEmail(note, 'https://x', 0n, 0n, 598200n).subject, /paid 0\.5982 cTSLAB/);
 });

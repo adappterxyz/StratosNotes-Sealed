@@ -16,6 +16,11 @@
     "name": "stockFeed_",
     "type": "uint32",
     "internalType": "uint32"
+   },
+   {
+    "name": "pool_",
+    "type": "address",
+    "internalType": "contract IStockPool"
    }
   ],
   "stateMutability": "nonpayable"
@@ -45,7 +50,20 @@
  },
  {
   "type": "function",
-  "name": "checkCover",
+  "name": "checkFunded",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "checkMargin",
   "inputs": [
    {
     "name": "id",
@@ -82,7 +100,71 @@
  },
  {
   "type": "function",
+  "name": "checks",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "tuple",
+    "internalType": "struct Checks",
+    "components": [
+     {
+      "name": "funded",
+      "type": "bytes32",
+      "internalType": "ebool"
+     },
+     {
+      "name": "fundedObs",
+      "type": "uint8",
+      "internalType": "uint8"
+     },
+     {
+      "name": "fundedAt",
+      "type": "uint48",
+      "internalType": "uint48"
+     },
+     {
+      "name": "margin",
+      "type": "bytes32",
+      "internalType": "ebool"
+     },
+     {
+      "name": "marginAt",
+      "type": "uint48",
+      "internalType": "uint48"
+     },
+     {
+      "name": "owed",
+      "type": "bytes32",
+      "internalType": "euint64"
+     }
+    ]
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
   "name": "claimCoupons",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "claimDefault",
   "inputs": [
    {
     "name": "id",
@@ -102,6 +184,103 @@
     "name": "",
     "type": "uint256",
     "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "confirmFunded",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   },
+   {
+    "name": "funded",
+    "type": "bool",
+    "internalType": "bool"
+   },
+   {
+    "name": "proof",
+    "type": "bytes",
+    "internalType": "bytes"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "confirmMargin",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   },
+   {
+    "name": "enough",
+    "type": "bool",
+    "internalType": "bool"
+   },
+   {
+    "name": "proof",
+    "type": "bytes",
+    "internalType": "bytes"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "defaultPay",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "tuple",
+    "internalType": "struct DefaultPay",
+    "components": [
+     {
+      "name": "settled",
+      "type": "bool",
+      "internalType": "bool"
+     },
+     {
+      "name": "cashBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     },
+     {
+      "name": "stockBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     },
+     {
+      "name": "cents",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "leftCash",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "leftStock",
+      "type": "uint64",
+      "internalType": "uint64"
+     }
+    ]
    }
   ],
   "stateMutability": "view"
@@ -143,7 +322,7 @@
    {
     "name": "",
     "type": "tuple",
-    "internalType": "struct SealedNotes.Holding",
+    "internalType": "struct Holding",
     "components": [
      {
       "name": "units",
@@ -211,7 +390,7 @@
    {
     "name": "t",
     "type": "tuple",
-    "internalType": "struct SealedNotes.Terms",
+    "internalType": "struct Terms",
     "components": [
      {
       "name": "token",
@@ -282,6 +461,31 @@
       "name": "stockHaircutBps",
       "type": "uint16",
       "internalType": "uint16"
+     },
+     {
+      "name": "collateralRatioBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     },
+     {
+      "name": "settlementLag",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "grace",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "notifier",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "stockDelivery",
+      "type": "bool",
+      "internalType": "bool"
      }
     ]
    }
@@ -299,6 +503,30 @@
   "type": "function",
   "name": "noteCount",
   "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "paymentTime",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   },
+   {
+    "name": "k",
+    "type": "uint8",
+    "internalType": "uint8"
+   }
+  ],
   "outputs": [
    {
     "name": "",
@@ -333,6 +561,19 @@
  },
  {
   "type": "function",
+  "name": "pool",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "address",
+    "internalType": "contract IStockPool"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
   "name": "progress",
   "inputs": [
    {
@@ -345,7 +586,7 @@
    {
     "name": "",
     "type": "tuple",
-    "internalType": "struct SealedNotes.Progress",
+    "internalType": "struct Progress",
     "components": [
      {
       "name": "issuer",
@@ -398,14 +639,52 @@
       "internalType": "bool"
      },
      {
-      "name": "coverCheckedAt",
+      "name": "finalPrice",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "paidThrough",
+      "type": "uint8",
+      "internalType": "uint8"
+     },
+     {
+      "name": "missedCheck",
+      "type": "uint8",
+      "internalType": "uint8"
+     },
+     {
+      "name": "marginCallAt",
       "type": "uint48",
       "internalType": "uint48"
+     },
+     {
+      "name": "defaulted",
+      "type": "bool",
+      "internalType": "bool"
+     },
+     {
+      "name": "released",
+      "type": "bool",
+      "internalType": "bool"
      }
     ]
    }
   ],
   "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "reclaim",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
  },
  {
   "type": "function",
@@ -422,22 +701,25 @@
  },
  {
   "type": "function",
-  "name": "releaseStock",
+  "name": "redeemInStock",
   "inputs": [
    {
     "name": "id",
     "type": "uint256",
     "internalType": "uint256"
-   },
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "release",
+  "inputs": [
    {
-    "name": "encryptedAmount",
-    "type": "bytes32",
-    "internalType": "externalEuint64"
-   },
-   {
-    "name": "inputProof",
-    "type": "bytes",
-    "internalType": "bytes"
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
    }
   ],
   "outputs": [],
@@ -456,19 +738,6 @@
     "name": "prices",
     "type": "uint64[]",
     "internalType": "uint64[]"
-   }
-  ],
-  "outputs": [],
-  "stateMutability": "nonpayable"
- },
- {
-  "type": "function",
-  "name": "reportStockPrice",
-  "inputs": [
-   {
-    "name": "price",
-    "type": "uint64",
-    "internalType": "uint64"
    }
   ],
   "outputs": [],
@@ -502,6 +771,39 @@
  },
  {
   "type": "function",
+  "name": "settleDefault",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   },
+   {
+    "name": "cash",
+    "type": "uint64",
+    "internalType": "uint64"
+   },
+   {
+    "name": "stock",
+    "type": "uint64",
+    "internalType": "uint64"
+   },
+   {
+    "name": "owed",
+    "type": "uint64",
+    "internalType": "uint64"
+   },
+   {
+    "name": "proof",
+    "type": "bytes",
+    "internalType": "bytes"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
   "name": "settleOwed",
   "inputs": [
    {
@@ -522,32 +824,6 @@
     "name": "",
     "type": "uint32",
     "internalType": "uint32"
-   }
-  ],
-  "stateMutability": "view"
- },
- {
-  "type": "function",
-  "name": "stockPrice",
-  "inputs": [],
-  "outputs": [
-   {
-    "name": "",
-    "type": "uint64",
-    "internalType": "uint64"
-   }
-  ],
-  "stateMutability": "view"
- },
- {
-  "type": "function",
-  "name": "stockPriceAt",
-  "inputs": [],
-  "outputs": [
-   {
-    "name": "",
-    "type": "uint48",
-    "internalType": "uint48"
    }
   ],
   "stateMutability": "view"
@@ -590,19 +866,6 @@
  },
  {
   "type": "function",
-  "name": "takeStock",
-  "inputs": [
-   {
-    "name": "id",
-    "type": "uint256",
-    "internalType": "uint256"
-   }
-  ],
-  "outputs": [],
-  "stateMutability": "nonpayable"
- },
- {
-  "type": "function",
   "name": "terms",
   "inputs": [
    {
@@ -615,7 +878,7 @@
    {
     "name": "",
     "type": "tuple",
-    "internalType": "struct SealedNotes.Terms",
+    "internalType": "struct Terms",
     "components": [
      {
       "name": "token",
@@ -686,6 +949,31 @@
       "name": "stockHaircutBps",
       "type": "uint16",
       "internalType": "uint16"
+     },
+     {
+      "name": "collateralRatioBps",
+      "type": "uint16",
+      "internalType": "uint16"
+     },
+     {
+      "name": "settlementLag",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "grace",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "notifier",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "stockDelivery",
+      "type": "bool",
+      "internalType": "bool"
      }
     ]
    }
@@ -706,10 +994,15 @@
    {
     "name": "",
     "type": "tuple",
-    "internalType": "struct SealedNotes.Sealed",
+    "internalType": "struct Sealed",
     "components": [
      {
       "name": "raised",
+      "type": "bytes32",
+      "internalType": "euint64"
+     },
+     {
+      "name": "proceeds",
       "type": "bytes32",
       "internalType": "euint64"
      },
@@ -724,7 +1017,7 @@
       "internalType": "euint64"
      },
      {
-      "name": "owedTotal",
+      "name": "due",
       "type": "bytes32",
       "internalType": "euint64"
      },
@@ -732,16 +1025,6 @@
       "name": "stock",
       "type": "bytes32",
       "internalType": "euint64"
-     },
-     {
-      "name": "withdrawn",
-      "type": "bytes32",
-      "internalType": "euint64"
-     },
-     {
-      "name": "covered",
-      "type": "bytes32",
-      "internalType": "ebool"
      }
     ]
    }
@@ -778,7 +1061,7 @@
  },
  {
   "type": "function",
-  "name": "withdrawCash",
+  "name": "withdrawProceeds",
   "inputs": [
    {
     "name": "id",
@@ -788,32 +1071,6 @@
   ],
   "outputs": [],
   "stateMutability": "nonpayable"
- },
- {
-  "type": "event",
-  "name": "CashAdded",
-  "inputs": [
-   {
-    "name": "id",
-    "type": "uint256",
-    "indexed": true,
-    "internalType": "uint256"
-   }
-  ],
-  "anonymous": false
- },
- {
-  "type": "event",
-  "name": "CashWithdrawn",
-  "inputs": [
-   {
-    "name": "id",
-    "type": "uint256",
-    "indexed": true,
-    "internalType": "uint256"
-   }
-  ],
-  "anonymous": false
  },
  {
   "type": "event",
@@ -885,13 +1142,31 @@
  },
  {
   "type": "event",
-  "name": "CoverChecked",
+  "name": "DefaultSettled",
   "inputs": [
    {
     "name": "id",
     "type": "uint256",
     "indexed": true,
     "internalType": "uint256"
+   },
+   {
+    "name": "cashBps",
+    "type": "uint16",
+    "indexed": false,
+    "internalType": "uint16"
+   },
+   {
+    "name": "stockBps",
+    "type": "uint16",
+    "indexed": false,
+    "internalType": "uint16"
+   },
+   {
+    "name": "cents",
+    "type": "uint64",
+    "indexed": false,
+    "internalType": "uint64"
    }
   ],
   "anonymous": false
@@ -923,6 +1198,25 @@
  },
  {
   "type": "event",
+  "name": "FundedAsked",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "indexed": true,
+    "internalType": "uint256"
+   },
+   {
+    "name": "upToCheck",
+    "type": "uint8",
+    "indexed": false,
+    "internalType": "uint8"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
   "name": "Issued",
   "inputs": [
    {
@@ -948,6 +1242,50 @@
  },
  {
   "type": "event",
+  "name": "MarginAsked",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "indexed": true,
+    "internalType": "uint256"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "Milestone",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "indexed": true,
+    "internalType": "uint256"
+   },
+   {
+    "name": "code",
+    "type": "uint8",
+    "indexed": true,
+    "internalType": "uint8"
+   },
+   {
+    "name": "check",
+    "type": "uint8",
+    "indexed": false,
+    "internalType": "uint8"
+   },
+   {
+    "name": "actor",
+    "type": "address",
+    "indexed": false,
+    "internalType": "address"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
   "name": "OwedSettled",
   "inputs": [
    {
@@ -961,6 +1299,19 @@
     "type": "address",
     "indexed": true,
     "internalType": "address"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "ProceedsTaken",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "indexed": true,
+    "internalType": "uint256"
    }
   ],
   "anonymous": false
@@ -999,64 +1350,6 @@
     "type": "uint64[]",
     "indexed": false,
     "internalType": "uint64[]"
-   }
-  ],
-  "anonymous": false
- },
- {
-  "type": "event",
-  "name": "StockPledged",
-  "inputs": [
-   {
-    "name": "id",
-    "type": "uint256",
-    "indexed": true,
-    "internalType": "uint256"
-   }
-  ],
-  "anonymous": false
- },
- {
-  "type": "event",
-  "name": "StockPrice",
-  "inputs": [
-   {
-    "name": "price",
-    "type": "uint64",
-    "indexed": false,
-    "internalType": "uint64"
-   }
-  ],
-  "anonymous": false
- },
- {
-  "type": "event",
-  "name": "StockReleased",
-  "inputs": [
-   {
-    "name": "id",
-    "type": "uint256",
-    "indexed": true,
-    "internalType": "uint256"
-   }
-  ],
-  "anonymous": false
- },
- {
-  "type": "event",
-  "name": "StockTaken",
-  "inputs": [
-   {
-    "name": "id",
-    "type": "uint256",
-    "indexed": true,
-    "internalType": "uint256"
-   },
-   {
-    "name": "investor",
-    "type": "address",
-    "indexed": true,
-    "internalType": "address"
    }
   ],
   "anonymous": false
@@ -1140,6 +1433,11 @@
  },
  {
   "type": "error",
+  "name": "Defaulted",
+  "inputs": []
+ },
+ {
+  "type": "error",
   "name": "Ended",
   "inputs": []
  },
@@ -1155,7 +1453,17 @@
  },
  {
   "type": "error",
+  "name": "NoStockDelivery",
+  "inputs": []
+ },
+ {
+  "type": "error",
   "name": "NotEnded",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "NotFunded",
   "inputs": []
  },
  {
@@ -1212,6 +1520,40 @@
  {
   "type": "error",
   "name": "ZamaProtocolUnsupported",
+  "inputs": []
+ },
+ {
+  "type": "event",
+  "name": "PublicDecryptionVerified",
+  "inputs": [
+   {
+    "name": "handlesList",
+    "type": "bytes32[]",
+    "indexed": false,
+    "internalType": "bytes32[]"
+   },
+   {
+    "name": "abiEncodedCleartexts",
+    "type": "bytes",
+    "indexed": false,
+    "internalType": "bytes"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "error",
+  "name": "AnswerPending",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "InvalidKMSSignatures",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "NotDefaulted",
   "inputs": []
  }
 ]

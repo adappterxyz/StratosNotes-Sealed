@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Address, Hex } from 'viem';
 import {
-  CUSDC, EXPLORER, REPORTER, SEALED, STOCK, STOCK_FEED, STOCK_SYMBOL, NotEntitled, abi, allowNotes, balanceOf, connect,
-  encryptAmount, getTestMoney, getTestStock, hasWallet, isOperator, read, reveal, revealPublic, short, stockBalanceHandle,
-  units, usd, write, type Wallet,
+  CUSDC, EXPLORER, NOTIFIER, POOL, REPORTER, SEALED, STOCK, STOCK_FEED, STOCK_SYMBOL, NotEntitled, abi, alertStatus, allowNotes, balanceOf,
+  connect, encryptAmount, getTestMoney, getTestStock, hasWallet, isOperator, poolPrice, poolSwap, proven, read, reveal, revealPublic, setAlertEmail, short,
+  stockBalanceHandle, units, usd, write, type Wallet,
 } from './chain';
 import { FEEDS, feedById } from '../../shared/feeds';
 import { backtest, type Backtest, type DailySeries, type Rule } from '../../shared/payoff';
@@ -11,15 +11,21 @@ import { backtest, type Backtest, type DailySeries, type Rule } from '../../shar
 type Note = {
   id: number; issuer: Address; auditor: Address; cap: bigint; feeds: number[]; couponBps: number; couponBarrierBps: number;
   autocallBps: number; autocallFrom: number; knockInBps: number; memoryCoupon: boolean; periods: number; subscribeUntil: number;
-  periodSeconds: number; stockHaircutBps: number; subscribers: number; strikes: number[]; levels: number[]; cumCouponBps: number[];
-  missed: number; ended: boolean; redemptionBps: number; endedAt: number; totalRevealed: boolean; coverCheckedAt: number;
-  raised: Hex; cash: Hex; outstanding: Hex; owedTotal: Hex; stock: Hex; withdrawn: Hex; covered: Hex; investors: Address[];
+  periodSeconds: number; stockHaircutBps: number; collateralRatioBps: number; settlementLag: number; grace: number; notifier: Address; stockDelivery: boolean; finalPrice: number; subscribers: number; strikes: number[]; levels: number[]; cumCouponBps: number[];
+  missed: number; ended: boolean; redemptionBps: number; endedAt: number; totalRevealed: boolean;
+  paidThrough: number; missedCheck: number; marginCallAt: number; defaulted: boolean; released: boolean;
+  raised: Hex; proceeds: Hex; cash: Hex; outstanding: Hex; due: Hex; stock: Hex; investors: Address[];
+  /** The yes/no tests waiting for their answer to be posted, and the total owed after a default. */
+  fundedAsk: Hex; fundedObs: number; fundedAt: number; marginAsk: Hex; marginAt: number; owed: Hex;
+  /** How a defaulted note pays, once settled. */
+  split: { settled: boolean; cashBps: number; stockBps: number; cents: number; leftCash: bigint; leftStock: bigint };
 };
 type Holding = { units: Hex; received: Hex; owed: Hex; stockReceived: Hex; claimedObs: number; subscribed: boolean; redeemed: boolean };
 /** A sealed figure on screen: still sealed, opened to a value, or refused. */
 type Seal = { state: 'sealed' } | { state: 'busy' } | { state: 'open'; value: bigint } | { state: 'refused' };
 type Live = Record<string, { price: number; at: number; status?: string }>;
 type KeeperNote = { id: number; due: string; symbols: string[]; prices?: number[]; holds: string[] };
+type Market = Record<string, { liquidityUsd: number; volume24hUsd: number; low24h: number; high24h: number }>;
 
 const NO_AUDITOR = '0x0000000000000000000000000000000000000000';
 const ZERO = `0x${'0'.repeat(64)}`;
@@ -29,14 +35,19 @@ const symbolsOf = (feeds: number[]) => feeds.map((f) => feedById(f)?.symbol ?? `
 const price = (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 async function loadNote(id: number): Promise<Note> {
-  const [t, p, s, investors] = await Promise.all([read('terms', [BigInt(id)]), read('progress', [BigInt(id)]), read('totals', [BigInt(id)]), read('investorsOf', [BigInt(id)])]);
+  const [t, p, s, investors, c, d] = await Promise.all([read('terms', [BigInt(id)]), read('progress', [BigInt(id)]), read('totals', [BigInt(id)]), read('investorsOf', [BigInt(id)]), read('checks', [BigInt(id)]), read('defaultPay', [BigInt(id)])]);
   return {
     id, issuer: p.issuer, auditor: t.auditor, cap: t.cap, feeds: [...t.feeds], couponBps: t.couponBps, couponBarrierBps: t.couponBarrierBps,
     autocallBps: t.autocallBps, autocallFrom: t.autocallFrom, knockInBps: t.knockInBps, memoryCoupon: t.memoryCoupon, periods: t.periods,
-    subscribeUntil: Number(t.subscribeUntil), periodSeconds: t.periodSeconds, stockHaircutBps: t.stockHaircutBps, subscribers: p.subscribers,
+    subscribeUntil: Number(t.subscribeUntil), periodSeconds: t.periodSeconds, stockHaircutBps: t.stockHaircutBps,
+    collateralRatioBps: t.collateralRatioBps, settlementLag: t.settlementLag, grace: t.grace, notifier: t.notifier, stockDelivery: t.stockDelivery,
+    finalPrice: Number(p.finalPrice) / 1e6, subscribers: p.subscribers,
     strikes: p.strikes.map((x: bigint) => Number(x) / 1e6), levels: [...p.levels], cumCouponBps: [...p.cumCouponBps], missed: p.missed,
-    ended: p.ended, redemptionBps: p.redemptionBps, endedAt: Number(p.endedAt), totalRevealed: p.totalRevealed, coverCheckedAt: Number(p.coverCheckedAt),
-    raised: s.raised, cash: s.cash, outstanding: s.outstanding, owedTotal: s.owedTotal, stock: s.stock, withdrawn: s.withdrawn, covered: s.covered, investors,
+    ended: p.ended, redemptionBps: p.redemptionBps, endedAt: Number(p.endedAt), totalRevealed: p.totalRevealed,
+    paidThrough: p.paidThrough, missedCheck: p.missedCheck, marginCallAt: Number(p.marginCallAt), defaulted: p.defaulted, released: p.released,
+    raised: s.raised, proceeds: s.proceeds, cash: s.cash, outstanding: s.outstanding, due: s.due, stock: s.stock, investors,
+    fundedAsk: c.funded, fundedObs: c.fundedObs, fundedAt: Number(c.fundedAt), marginAsk: c.margin, marginAt: Number(c.marginAt), owed: c.owed,
+    split: { settled: d.settled, cashBps: d.cashBps, stockBps: d.stockBps, cents: Number(d.cents), leftCash: d.leftCash, leftStock: d.leftStock },
   };
 }
 const ruleOf = (n: Pick<Note, 'couponBps' | 'couponBarrierBps' | 'autocallBps' | 'autocallFrom' | 'knockInBps' | 'memoryCoupon' | 'periods'>): Rule => ({
@@ -50,7 +61,7 @@ function duration(s: number) {
   return s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`;
 }
 const when = (ts: number) => new Date(ts * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const stage = (n: Note, now: number) => (n.ended ? (n.levels.length < n.periods ? 'ended early' : 'matured') : now < n.subscribeUntil ? 'open' : 'running');
+const stage = (n: Note, now: number) => (n.defaulted ? 'defaulted' : n.ended ? (n.levels.length < n.periods ? 'ended early' : 'matured') : now < n.subscribeUntil ? 'open' : 'running');
 const describe = (n: Pick<Note, 'couponBps' | 'couponBarrierBps' | 'autocallBps' | 'autocallFrom' | 'knockInBps' | 'memoryCoupon' | 'periods'>, names: string) =>
   `Pays ${pct(n.couponBps)} at each of ${n.periods} checks while ${names} ${n.couponBarrierBps ? `holds ${pct(n.couponBarrierBps)} of its start price` : ''}` +
   `${n.memoryCoupon ? '; a missed coupon is paid with the next one earned' : ''}. ` +
@@ -117,8 +128,9 @@ async function history(symbols: string[]): Promise<DailySeries[]> {
 
 const FORM = {
   symbols: ['TSLAB', 'NVDAB'], cap: '10000', coupon: '2.5', couponBarrier: '70', autocall: '100', autocallFrom: '2', knockIn: '60', memory: true,
-  periods: '4', periodMin: '5', windowMin: '10', haircut: '60', auditor: '', days: '14',
+  periods: '4', periodMin: '5', windowMin: '10', haircut: '60', ratio: '50', lagMin: '1', graceMin: '2', auditor: '', days: '14', alerts: true, delivery: false,
 };
+const big = (v: number) => (v >= 1e6 ? `$${(v / 1e6).toFixed(2)}m` : `$${Math.round(v / 1e3)}k`);
 
 export function App() {
   const [wallet, setWallet] = useState<Wallet | null>(null);
@@ -134,15 +146,17 @@ export function App() {
   const [amount, setAmount] = useState('250');
   const [cashAmount, setCashAmount] = useState('25');
   const [stockAmount, setStockAmount] = useState('3');
-  const [releaseAmount, setReleaseAmount] = useState('1');
   const [viewer, setViewer] = useState('');
   const [transfer, setTransfer] = useState({ to: '', amount: '50' });
   const [form, setForm] = useState(FORM);
   const [live, setLive] = useState<Live>({});
   const [keeper, setKeeper] = useState<KeeperNote[]>([]);
   const [stockPrice, setStockPrice] = useState(0);
-  const [cover, setCover] = useState<'yes' | 'no' | 'busy' | null>(null);
   const [replay, setReplay] = useState<{ form?: Backtest | null | 'loading' | 'failed'; note?: Backtest | null | 'loading' | 'failed' }>({});
+  const [market, setMarket] = useState<Market>({});
+  const [alerts, setAlerts] = useState<{ registered: boolean; email: string | null; sending: boolean } | null>(null);
+  const [email, setEmail] = useState('');
+  const [swap, setSwap] = useState({ buy: '100', sell: '0.1' });
 
   const note = useMemo(() => notes.find((n) => n.id === selected) ?? null, [notes, selected]);
   const role = { issuer: same(wallet?.address, note?.issuer), auditor: same(wallet?.address, note?.auditor) };
@@ -154,7 +168,7 @@ export function App() {
     const all = await Promise.all(Array.from({ length: count }, (_, i) => loadNote(i)));
     setNotes(all.reverse());
     setSelected((s) => (s === null && count ? count - 1 : s));
-    setStockPrice(Number(await read('stockPrice')) / 1e6);
+    setStockPrice(Number(await poolPrice()) / 1e6);
   }, []);
 
   useEffect(() => { refresh().catch((e) => setMessage({ text: `Could not load notes: ${e.message}`, bad: true })); }, [refresh]);
@@ -177,7 +191,7 @@ export function App() {
     if (wallet) Promise.all([isOperator(wallet.address), isOperator(wallet.address, STOCK)]).then(([cash, stock]) => setOperator({ cash, stock }));
   }, [wallet, notes]);
   // A figure that changed on-chain is a new encrypted value: anything opened earlier is sealed again.
-  useEffect(() => { setSeals({}); setCover(null); setReplay((r) => ({ form: r.form })); }, [wallet?.address, selected]);
+  useEffect(() => { setSeals({}); setReplay((r) => ({ form: r.form })); }, [wallet?.address, selected]);
 
   // Live prices of the selected note's tokens (Atlas's signed price, signature checked by the server), and what
   // the keeper is waiting for when a check is due.
@@ -190,7 +204,7 @@ export function App() {
     const t = setInterval(load, 20_000);
     return () => { stop = true; clearInterval(t); };
   }, [symbolsKey]);
-  const waitingForPrices = !!note && !note.ended && now >= note.subscribeUntil &&
+  const waitingForPrices = !!note && !note.ended && !note.defaulted && now >= note.subscribeUntil &&
     (note.strikes.length === 0 || now >= note.subscribeUntil + (note.levels.length + 1) * note.periodSeconds);
   useEffect(() => {
     if (!waitingForPrices) return setKeeper([]);
@@ -200,6 +214,15 @@ export function App() {
     const t = setInterval(load, 30_000);
     return () => { stop = true; clearInterval(t); };
   }, [waitingForPrices, selected]);
+
+  // Real DEX liquidity of the tokens picked in the issue form: guidance for the note's size and the collateral haircut.
+  const formSymbols = [...new Set([...form.symbols, 'TSLAB'])].sort().join(',');
+  useEffect(() => {
+    let stop = false;
+    fetch(`/api/market/liquidity?symbols=${formSymbols}`).then((r) => (r.ok ? r.json() : null)).then((b) => { if (!stop && b?.markets) setMarket(b.markets); }).catch(() => {});
+    return () => { stop = true; };
+  }, [formSymbols]);
+  useEffect(() => { setAlerts(null); if (wallet) alertStatus(wallet.address).then(setAlerts); }, [wallet?.address]);
 
   const seal = (key: string): Seal => seals[key] ?? { state: 'sealed' };
   const open = async (keys: string[], handles: Hex[], contract?: Address) => {
@@ -228,7 +251,7 @@ export function App() {
     setBusy(label); setMessage(null);
     try {
       const tx = await action(wallet);
-      setSeals({}); setCover(null);
+      setSeals({});
       await refresh();
       setMessage({ text: done, tx: tx || undefined });
     } catch (e: any) {
@@ -244,12 +267,11 @@ export function App() {
     try { setWallet(await connect()); setMessage(null); } catch (e: any) { setMessage({ text: e.message, bad: true }); } finally { setBusy(''); }
   };
 
-  const readCover = async () => {
-    if (!wallet || !note) return setMessage({ text: 'Connect a wallet to read the answer.', bad: true });
-    setCover('busy');
-    try { setCover((await revealPublic(wallet, note.covered)) === 1n ? 'yes' : 'no'); }
-    catch (e: any) { setCover(null); setMessage({ text: `Could not read the answer yet: ${String(e?.message ?? e).slice(0, 160)}`, bad: true }); }
-  };
+  // The yes/no tests of the cycle. Anyone may ask one and anyone may post its answer: the answer comes from Zama's
+  // key service with a proof the contract checks.
+  const postFunded = async (w: Wallet) => { const r = await proven(w, [note!.fundedAsk]); return act('confirmFunded', [BigInt(note!.id), r.values[0], r.proof])(w); };
+  const postMargin = async (w: Wallet) => { const r = await proven(w, [note!.marginAsk]); return act('confirmMargin', [BigInt(note!.id), r.values[0], r.proof])(w); };
+  const settle = async (w: Wallet) => { const r = await proven(w, [note!.cash, note!.stock, note!.owed]); return act('settleDefault', [BigInt(note!.id), ...r.values, r.proof])(w); };
 
   // The issue form as terms.
   const draft = {
@@ -259,18 +281,33 @@ export function App() {
   };
   const draftOk = form.symbols.length >= 1 && form.symbols.length <= 3 && draft.couponBps > 0 && draft.couponBarrierBps > 0 &&
     draft.knockInBps <= 10000 && draft.periods >= 1 && draft.periods <= 24 && Number(form.cap) > 0 && Number(form.periodMin) > 0 && Number(form.windowMin) > 0 &&
-    Number(form.haircut) >= 0 && Number(form.haircut) <= 100 && (!form.auditor || /^0x[0-9a-fA-F]{40}$/.test(form.auditor));
+    Number(form.haircut) >= 0 && Number(form.haircut) <= 100 && Number(form.ratio) >= 0 && Number(form.ratio) <= 300 &&
+    Number(form.lagMin) >= 0 && Number(form.graceMin) >= 0 && Number(form.graceMin) <= 7 * 1440 && Number(form.lagMin) + Number(form.graceMin) < Number(form.periodMin) && (!form.auditor || /^0x[0-9a-fA-F]{40}$/.test(form.auditor));
   const runReplay = async (which: 'form' | 'note', rule: Rule, symbols: string[], days: number) => {
     setReplay((r) => ({ ...r, [which]: 'loading' }));
     try { const series = await history(symbols); setReplay((r) => ({ ...r, [which]: backtest(rule, series, days) })); }
     catch { setReplay((r) => ({ ...r, [which]: 'failed' })); }
   };
+  // Guidance from the tokens' real DEX market: a note no larger than 5% of the thinnest token's liquidity, and
+  // collateral counted at no more than 100% less three times its 24-hour range (and never above 80%).
+  const thinnest = form.symbols.map((s) => market[s]).filter(Boolean).sort((a, b) => a.liquidityUsd - b.liquidityUsd)[0];
+  const suggestedCap = thinnest && form.symbols.every((s) => market[s]) ? Math.floor((thinnest.liquidityUsd * 0.05) / 1000) * 1000 : 0;
+  const tsla = market.TSLAB;
+  const suggestedHaircut = tsla ? Math.max(0, Math.min(80, Math.floor(100 - 3 * ((tsla.high24h - tsla.low24h) / tsla.low24h) * 100))) : 0;
+  const canDeliver = form.symbols.length === 1 && FEEDS.find((f) => f.symbol === form.symbols[0])?.atlasId === STOCK_FEED;
   const toggleSymbol = (s: string) => setForm((f) => ({ ...f, symbols: f.symbols.includes(s) ? f.symbols.filter((x) => x !== s) : f.symbols.length < 3 ? [...f.symbols, s] : f.symbols }));
 
   const subscriptionsOpen = note ? now < note.subscribeUntil : false;
   const checksDone = note?.levels.length ?? 0;
-  const couponsDue = !!(note && mine?.subscribed && !mine.redeemed && note.cumCouponBps[checksDone] > note.cumCouponBps[mine.claimedObs]);
-  const canTakeStock = !!(note && note.ended && note.stockHaircutBps > 0 && now >= note.endedAt + note.periodSeconds);
+  const couponsDue = !!(note && mine?.subscribed && !mine.redeemed && !note.defaulted && note.cumCouponBps[note.paidThrough] > note.cumCouponBps[mine.claimedObs]);
+  // The cycle: which payment is next, when it falls due and when its grace period ends.
+  const nextPay = note ? note.paidThrough + 1 : 0;
+  const payDue = !!note && !note.defaulted && checksDone >= nextPay;
+  const payAt = note ? note.subscribeUntil + nextPay * note.periodSeconds + note.settlementLag : 0;
+  const finalFunded = !!note && note.ended && !note.defaulted && note.paidThrough === checksDone;
+  const marginRuns = !!note && note.collateralRatioBps > 0 && note.strikes.length > 0 && !note.ended && !note.defaulted;
+  const hasAlerts = !!note && same(note.notifier, NOTIFIER);
+  const deliverable = finalFunded && note!.stockDelivery && note!.redemptionBps < 10000;
   const liveLevel = note && note.strikes.length && names.every((s) => live[s])
     ? Math.min(...names.map((s, i) => Math.floor((live[s].price / note.strikes[i]) * 10000))) : null;
   const shownLevel = note ? (note.ended || liveLevel === null ? (checksDone ? note.levels[checksDone - 1] : null) : liveLevel) : null;
@@ -296,12 +333,13 @@ export function App() {
 
       <section className="hero">
         <h1>Structured notes on stock tokens, with a sealed book.</h1>
-        <p>Terms, prices and every rule are public. How much each investor holds, what each is paid and how much collateral the issuer has locked stay encrypted on-chain with Zama FHE.</p>
+        <p>The notes.markets cycle, with a sealed book: the issuer takes the subscriptions, pledges collateral, and funds every payment before it falls due; a missed payment or margin call that is not cured is a default. Terms, prices and every rule are public. How much each investor holds, what each is paid and what sits in escrow stay encrypted on-chain with Zama FHE.</p>
         <div className="see">
-          <div><span className="k">An investor sees</span>Their own holding, payments received, and anything still owed to them.</div>
-          <div><span className="k">The issuer sees</span>Totals only: raised, cash, collateral, total owed. Never one investor’s size.</div>
+          <div><span className="k">An investor sees</span>Their own holding and what they have been paid.</div>
+          <div><span className="k">The issuer sees</span>Totals only, once the book has closed: sold, escrow, due. Never one investor’s size.</div>
           <div><span className="k">The auditor sees</span>Every figure of the note they were named on at issuance.</div>
-          <div><span className="k">Everyone sees</span>Terms, every price and what each check paid per unit, who holds the note, and one yes/no: is it fully covered?</div>
+          <div><span className="k">The alert service sees</span>Each investor’s figures on notes whose issuer named it, so payment emails can state the amounts. Not the totals.</div>
+          <div><span className="k">Everyone sees</span>Terms, every price and what each check paid per unit, who holds the note, and the yes/no answers: is the collateral enough, is this payment funded? After a default, the escrow totals.</div>
         </div>
       </section>
 
@@ -339,6 +377,8 @@ export function App() {
             const terms = {
               token: CUSDC, auditor: form.auditor || NO_AUDITOR, cap: units(form.cap), feeds: form.symbols.map((s) => FEEDS.find((f) => f.symbol === s)!.atlasId),
               ...draft, subscribeUntil: until, periodSeconds: Math.round(Number(form.periodMin) * 60), stockHaircutBps: Math.round(Number(form.haircut) * 100),
+              collateralRatioBps: Math.round(Number(form.ratio) * 100), settlementLag: Math.round(Number(form.lagMin) * 60), grace: Math.round(Number(form.graceMin) * 60),
+              notifier: form.alerts ? NOTIFIER : NO_AUDITOR, stockDelivery: form.delivery && canDeliver,
             };
             run('issue', act('issue', [terms]), 'Note issued. Its terms are public; its book is sealed.').then(async () => setSelected(Number(await read('noteCount')) - 1));
           }}>
@@ -361,8 +401,21 @@ export function App() {
               <label>Subscriptions open (minutes)<input value={form.windowMin} onChange={(e) => setForm({ ...form, windowMin: e.target.value })} inputMode="decimal" /></label>
               <label>Size limit (USDC)<input value={form.cap} onChange={(e) => setForm({ ...form, cap: e.target.value })} inputMode="decimal" /></label>
               <label>{STOCK_SYMBOL} collateral counts at (%)<input value={form.haircut} onChange={(e) => setForm({ ...form, haircut: e.target.value })} inputMode="decimal" placeholder="0 = cash only" /></label>
+              <label>Escrow must cover (% of amount sold)<input value={form.ratio} onChange={(e) => setForm({ ...form, ratio: e.target.value })} inputMode="decimal" placeholder="0 = no requirement" /></label>
+              <label>Payment after a check (minutes)<input value={form.lagMin} onChange={(e) => setForm({ ...form, lagMin: e.target.value })} inputMode="decimal" /></label>
+              <label>Grace period (minutes)<input value={form.graceMin} onChange={(e) => setForm({ ...form, graceMin: e.target.value })} inputMode="decimal" /></label>
             </div>
+            {Number(form.lagMin) + Number(form.graceMin) >= Number(form.periodMin) && <p className="muted small plain">A payment’s deadline (payment date plus grace) must fall before the next check.</p>}
+            {(suggestedCap > 0 || tsla) && (
+              <p className="muted small plain">
+                {suggestedCap > 0 && <>DEX liquidity: {form.symbols.map((s) => `${s} ${big(market[s].liquidityUsd)}`).join(', ')}. Suggested size limit: up to {suggestedCap.toLocaleString('en-US')} (5% of the thinnest).{Number(form.cap) > suggestedCap ? ' Your limit is above it.' : ''} </>}
+                {tsla && Number(form.haircut) > 0 && <>TSLAB moved {(((tsla.high24h - tsla.low24h) / tsla.low24h) * 100).toFixed(1)}% in 24 hours: count collateral at {suggestedHaircut}% or less.{Number(form.haircut) > suggestedHaircut ? ' Yours is above it.' : ''} </>}
+                Guidance from the real tokens’ market, not enforced.
+              </p>
+            )}
             <label className="check"><input type="checkbox" checked={form.memory} onChange={(e) => setForm({ ...form, memory: e.target.checked })} />A missed coupon is paid with the next one earned</label>
+            <label className="check"><input type="checkbox" checked={form.alerts} onChange={(e) => setForm({ ...form, alerts: e.target.checked })} />Email alerts with amounts: the site’s alert service may read each investor’s holding and payments on this note</label>
+            <label className="check"><input type="checkbox" checked={form.delivery && canDeliver} disabled={!canDeliver} onChange={(e) => setForm({ ...form, delivery: e.target.checked })} />Below the barrier, investors may take {STOCK_SYMBOL} instead of cash{canDeliver ? '' : ' (for a note on TSLAB alone)'}</label>
             <label>Auditor address (optional)<input value={form.auditor} onChange={(e) => setForm({ ...form, auditor: e.target.value.trim() })} placeholder="0x…" /></label>
             {draftOk && <p className="muted small plain">{describe(draft, form.symbols.length > 1 ? `the worst of ${form.symbols.join(', ')}` : form.symbols[0])}</p>}
             <div className="row tight">
@@ -379,8 +432,8 @@ export function App() {
             <>
               <div className="head">
                 <h2>Note {note.id} · {names.join(', ')}</h2>
-                <span className={`status ${subscriptionsOpen ? 'open' : note.ended ? 'done' : 'live'}`}>
-                  {subscriptionsOpen ? `Subscriptions close in ${duration(Math.max(1, note.subscribeUntil - now))}`
+                <span className={`status ${subscriptionsOpen ? 'open' : note.ended || note.defaulted ? 'done' : 'live'}`}>
+                  {note.defaulted ? 'Defaulted' : subscriptionsOpen ? `Subscriptions close in ${duration(Math.max(1, note.subscribeUntil - now))}`
                     : note.ended ? `${checksDone < note.periods ? 'Ended early' : 'Matured'}: repaid at ${pct(note.redemptionBps)}`
                     : note.strikes.length === 0 ? 'Waiting for start prices' : `Check ${checksDone + 1} of ${note.periods} ${waitingForPrices ? 'due' : `in ${duration(Math.max(1, note.subscribeUntil + (checksDone + 1) * note.periodSeconds - now))}`}`}
                 </span>
@@ -397,13 +450,18 @@ export function App() {
                 <div><dt>Subscriptions close</dt><dd>{when(note.subscribeUntil)}</dd></div>
                 <div><dt>Size limit</dt><dd>{usd(note.cap)} USDC</dd></div>
                 <div><dt>Stock collateral</dt><dd>{note.stockHaircutBps ? `${STOCK_SYMBOL}, counted at ${pct(note.stockHaircutBps)}` : 'Cash only'}</dd></div>
+                <div><dt>Escrow must cover</dt><dd>{note.collateralRatioBps ? `${pct(note.collateralRatioBps)} of the amount sold` : 'No requirement'}</dd></div>
+                <div><dt>Payment date</dt><dd>{duration(note.settlementLag)} after each check</dd></div>
+                <div><dt>Grace period</dt><dd>{duration(note.grace)}</dd></div>
                 <div><dt>Issuer</dt><dd><a href={`${EXPLORER}/address/${note.issuer}`} target="_blank" rel="noreferrer">{short(note.issuer)}</a></dd></div>
                 <div><dt>Auditor</dt><dd>{same(note.auditor, NO_AUDITOR) ? 'None' : <a href={`${EXPLORER}/address/${note.auditor}`} target="_blank" rel="noreferrer">{short(note.auditor)}</a>}</dd></div>
                 <div><dt>Paid in</dt><dd>Confidential USDC (test)</dd></div>
+                <div><dt>Below the barrier</dt><dd>{note.stockDelivery ? `Cash, or ${STOCK_SYMBOL} at the final price` : 'Cash'}</dd></div>
+                <div><dt>Email alerts</dt><dd>{same(note.notifier, NO_AUDITOR) ? 'None' : <><a href={`${EXPLORER}/address/${note.notifier}`} target="_blank" rel="noreferrer">{short(note.notifier)}</a> reads each investor’s figures</>}</dd></div>
                 <div><dt>Prices written by</dt><dd><a href={`${EXPLORER}/address/${REPORTER}`} target="_blank" rel="noreferrer">the keeper</a></dd></div>
               </dl>
 
-              <h3>Prices and checks <span className="hint">public: Atlas’s price, written only when CoinMarketCap agrees</span></h3>
+              <h3>Prices and checks <span className="hint">public: the median of Atlas’s price and CoinMarketCap’s last 15 minutes, written only when the two agree</span></h3>
               <LevelBar note={note} level={shownLevel} live={!note.ended && liveLevel !== null} />
               <table className="book">
                 <thead><tr><th>Stock token</th><th>Start price</th><th>Price now (Atlas)</th><th>Level</th><th>Atlas’s rating of its sources</th></tr></thead>
@@ -420,7 +478,7 @@ export function App() {
                 </tbody>
               </table>
               <table className="book">
-                <thead><tr><th>Check</th><th>Due</th><th>Worst performer</th><th>Coupon per unit</th><th>Result</th></tr></thead>
+                <thead><tr><th>Check</th><th>Due</th><th>Worst performer</th><th>Coupon per unit</th><th>Result</th><th>Payment</th></tr></thead>
                 <tbody>
                   {Array.from({ length: note.periods }, (_, i) => {
                     const k = i + 1; const done = k <= checksDone; const skipped = note.ended && k > checksDone;
@@ -431,7 +489,8 @@ export function App() {
                         <td>{when(note.subscribeUntil + k * note.periodSeconds)}</td>
                         <td>{done ? pct(note.levels[i], 1) : skipped ? 'not needed' : '…'}</td>
                         <td>{done ? (coupon ? pct(coupon) : 'none') : ''}</td>
-                        <td>{done ? (note.ended && k === checksDone ? `Ended: repaid at ${pct(note.redemptionBps)}` : coupon ? 'Coupon paid' : 'Below the coupon line') : ''}</td>
+                        <td>{done ? (note.ended && k === checksDone ? `Ended: repaid at ${pct(note.redemptionBps)}` : coupon ? 'Coupon earned' : 'Below the coupon line') : ''}</td>
+                        <td>{!done ? '' : k <= note.paidThrough ? (coupon || (note.ended && k === checksDone) ? 'Funded: holders collect' : 'Nothing due') : note.defaulted ? 'Defaulted' : k <= note.missedCheck ? `Missed; grace to ${when(note.subscribeUntil + k * note.periodSeconds + note.settlementLag + note.grace)}` : `Due ${when(note.subscribeUntil + k * note.periodSeconds + note.settlementLag)}`}</td>
                       </tr>
                     );
                   })}
@@ -441,7 +500,7 @@ export function App() {
                 <p className="muted small">
                   {note.subscribers === 0 ? 'No one subscribed, so the keeper leaves this note alone.'
                     : waiting?.holds.length ? `The keeper is waiting: ${waiting.holds.join('; ')}. It tries again every minute.`
-                    : 'Prices are due: the keeper writes them within about a minute, once Atlas and CoinMarketCap agree.'}
+                    : 'Prices are due: the keeper writes them within about a minute, once Atlas and CoinMarketCap agree. A move of more than 5% within 15 minutes postpones the check, by 30 minutes at most.'}
                 </p>
               )}
               <div className="row tight">
@@ -450,40 +509,73 @@ export function App() {
               </div>
               {replay.note !== undefined && <BacktestResult result={replay.note} days={days} />}
 
-              <h3>Sealed totals <span className="hint">readable by the issuer and the auditor</span></h3>
+              <h3>Sealed totals <span className="hint">readable by the auditor, and by the issuer once the book has closed</span></h3>
               <table className="book">
-                <thead><tr><th>Raised</th><th>Cash in the note</th><th>{STOCK_SYMBOL} locked</th><th>Units outstanding</th><th>Owed to investors</th><th>Taken by issuer</th><th></th></tr></thead>
+                <thead><tr><th>Sold</th><th>Not yet taken by the issuer</th><th>Escrow cash</th><th>Escrow {STOCK_SYMBOL}</th><th>Units outstanding</th><th>Due to holders</th><th></th></tr></thead>
                 <tbody><tr>
                   <td>{note.totalRevealed && seal('raised').state !== 'open' && seal('raised').state !== 'busy'
                     ? <span className="fig sealed"><span className="pub">published</span><button className="link" onClick={() => openWith('raised', (w) => revealPublic(w, note.raised))}>Read</button></span>
                     : <Sealed seal={seal('raised')} />}</td>
+                  <td><Sealed seal={seal('proceeds')} /></td>
                   <td><Sealed seal={seal('cash')} /></td>
                   <td><Sealed seal={seal('stock')} /></td>
                   <td><Sealed seal={seal('outstanding')} /></td>
-                  <td><Sealed seal={seal('owedTotal')} /></td>
-                  <td><Sealed seal={seal('withdrawn')} /></td>
-                  <td><button className="link" onClick={() => open(['raised', 'cash', 'stock', 'outstanding', 'owedTotal', 'withdrawn'], [note.raised, note.cash, note.stock, note.outstanding, note.owedTotal, note.withdrawn])}>Reveal totals</button></td>
+                  <td><Sealed seal={seal('due')} /></td>
+                  <td><button className="link" onClick={() => open(['raised', 'proceeds', 'cash', 'stock', 'outstanding', 'due'], [note.raised, note.proceeds, note.cash, note.stock, note.outstanding, note.due])}>Reveal totals</button></td>
                 </tr></tbody>
               </table>
+
+              <h3>Funding and collateral <span className="hint">public yes/no answers, computed on the encrypted figures</span></h3>
               <div className="cover">
                 <div>
-                  <span className="k">Cover check · public</span>
-                  <b>Do the note’s cash and counted collateral cover what investors are due?</b>
-                  <span className="muted small">Computed on the encrypted figures. Only the yes or no is published{stockPrice ? `; ${STOCK_SYMBOL} is valued at ${price(stockPrice)}` : ''}.</span>
+                  <span className="k">Payment · public</span>
+                  <b>{note.defaulted ? 'This note defaulted.' : payDue ? `Is the payment of check ${nextPay} funded?` : finalFunded ? 'The final payment is funded.' : note.paidThrough ? `Payments are funded up to check ${note.paidThrough}.` : 'No payment has fallen due yet.'}</b>
+                  <span className="muted small">
+                    {payDue && (note.missedCheck >= nextPay
+                      ? `Found unfunded on its payment date. The issuer has until ${when(payAt + note.grace)} to fund it; a test still failing after that is a default.`
+                      : `Its payment date is ${when(payAt)}. From then anyone can ask; only the yes or no is decrypted.`)}
+                    {!payDue && !note.defaulted && 'The issuer funds each payment into escrow before its payment date. Holders collect once it is found funded.'}
+                    {note.defaulted && 'Holders are paid what they are owed and no more, pro rata: escrow cash first, then the stock at its market price.'}
+                  </span>
                 </div>
                 <div className="answer">
-                  {cover === 'yes' && <span className="yes">Yes, covered</span>}
-                  {cover === 'no' && <span className="no">No, short</span>}
-                  {cover === 'busy' && <span className="muted">reading…</span>}
-                  {cover === null && (note.coverCheckedAt ? <button onClick={readCover}>Read answer of {when(note.coverCheckedAt)}</button> : <span className="muted small">Not checked yet</span>)}
-                  <button disabled={!!busy || subscriptionsOpen} onClick={() => run('cover', act('checkCover', [BigInt(note.id)]), 'Checked. Anyone can now read the answer.')}>{busy === 'cover' ? 'Checking…' : 'Check now'}</button>
+                  {payDue && note.fundedAsk !== ZERO && <button className="primary" disabled={!!busy} onClick={() => run('postFunded', postFunded, 'Answer posted. The contract checked the key service’s proof.')}>{busy === 'postFunded' ? 'Posting…' : `Post the answer of ${when(note.fundedAt)}`}</button>}
+                  {payDue && <button disabled={!!busy || now < payAt} onClick={() => run('askFunded', act('checkFunded', [BigInt(note.id)]), 'Asked. The answer can be posted in a few seconds.')}>{busy === 'askFunded' ? 'Asking…' : 'Ask now'}</button>}
                 </div>
               </div>
+              {note.collateralRatioBps > 0 && !note.defaulted && (
+                <div className="cover">
+                  <div>
+                    <span className="k">Margin · public</span>
+                    <b>{note.marginCallAt ? `Margin call open since ${when(note.marginCallAt)}.` : `Does the escrow cover ${pct(note.collateralRatioBps)} of the amount sold?`}</b>
+                    <span className="muted small">
+                      {note.marginCallAt ? `The issuer has until ${when(note.marginCallAt + note.grace)} to add collateral; a test still failing after that is a default. ` : ''}
+                      Escrow cash, plus {STOCK_SYMBOL} at {pct(note.stockHaircutBps)} of its value{stockPrice ? ` (now ${price(stockPrice)})` : ''}.
+                    </span>
+                  </div>
+                  <div className="answer">
+                    {marginRuns && note.marginAsk !== ZERO && <button className="primary" disabled={!!busy} onClick={() => run('postMargin', postMargin, 'Answer posted. The contract checked the key service’s proof.')}>{busy === 'postMargin' ? 'Posting…' : `Post the answer of ${when(note.marginAt)}`}</button>}
+                    <button disabled={!!busy || !marginRuns} onClick={() => run('askMargin', act('checkMargin', [BigInt(note.id)]), 'Asked. The answer can be posted in a few seconds.')}>{busy === 'askMargin' ? 'Asking…' : 'Ask now'}</button>
+                  </div>
+                </div>
+              )}
+              {note.defaulted && (
+                <div className="cover">
+                  <div>
+                    <span className="k">Default · public</span>
+                    <b>{note.split.settled ? `Holders are paid ${pct(note.split.cashBps)} of what they are owed in cash${note.split.stockBps ? ` and ${pct(note.split.stockBps)} in ${STOCK_SYMBOL} at ${price(note.split.cents / 100)}` : ''}.` : 'The split has not been settled yet.'}</b>
+                    <span className="muted small">{note.split.settled ? 'Each holder takes their share below. What is left goes back to the issuer.' : 'On a default the escrow’s cash and stock and the total owed become public. Anyone can post them, with the key service’s proof, to fix the split.'}</span>
+                  </div>
+                  <div className="answer">
+                    {!note.split.settled && <button className="primary" disabled={!!busy} onClick={() => run('settle', settle, 'Settled. Holders can take their share.')}>{busy === 'settle' ? 'Settling…' : 'Settle the split'}</button>}
+                  </div>
+                </div>
+              )}
 
               <h3>The book <span className="hint">who holds the note is public; how much is not</span></h3>
               {note.investors.length === 0 ? <p className="muted">No subscriptions yet.</p> : (
                 <table className="book holders">
-                  <thead><tr><th>Investor</th><th>Holding</th><th>Received</th><th>Owed</th><th>{STOCK_SYMBOL} taken</th><th>Coupons collected</th><th></th></tr></thead>
+                  <thead><tr><th>Investor</th><th>Holding</th><th>Received</th><th>Undelivered</th><th>{STOCK_SYMBOL} received</th><th>Coupons collected</th><th></th></tr></thead>
                   <tbody>
                     {note.investors.map((a) => {
                       const h = holdings[a.toLowerCase()]; const k = a.toLowerCase();
@@ -491,7 +583,7 @@ export function App() {
                         <tr key={a} className={same(a, wallet?.address) ? 'me' : ''}>
                           <td>{short(a)}{same(a, wallet?.address) && <span className="you">you</span>}</td>
                           <td><Sealed seal={seal(`${k}:u`)} /></td><td><Sealed seal={seal(`${k}:r`)} /></td><td><Sealed seal={seal(`${k}:o`)} /></td><td><Sealed seal={seal(`${k}:s`)} /></td>
-                          <td>{h ? (h.redeemed ? 'redeemed' : `to check ${h.claimedObs} of ${checksDone}`) : '…'}</td>
+                          <td>{h ? (h.redeemed ? 'redeemed' : `to check ${h.claimedObs} of ${note.paidThrough} funded`) : '…'}</td>
                           <td>{h && <button className="link" onClick={() => open([`${k}:u`, `${k}:r`, `${k}:o`, `${k}:s`], [h.units, h.received, h.owed, h.stockReceived])}>Reveal</button>}</td>
                         </tr>
                       );
@@ -522,20 +614,34 @@ export function App() {
                   </ol>
                   {!subscriptionsOpen && <p className="muted small">Subscriptions are closed for this note.</p>}
                   <div className="row">
-                    <button disabled={!!busy || !couponsDue} onClick={() => run('coupon', act('claimCoupons', [BigInt(note.id)]), 'Coupons collected. If the note was short of cash, the amount is recorded as owed to you.')}>{busy === 'coupon' ? 'Collecting…' : 'Collect coupons'}</button>
-                    <button disabled={!!busy || !mine?.subscribed || mine.redeemed || !note.ended} onClick={() => run('redeem', act('redeem', [BigInt(note.id)]), `Redeemed at ${pct(note.redemptionBps)} per unit, with any coupons not yet collected. Anything the note could not pay is recorded as owed.`)}>{busy === 'redeem' ? 'Redeeming…' : 'Redeem'}</button>
-                    <button disabled={!!busy || !mine?.subscribed} onClick={() => run('owed', act('settleOwed', [BigInt(note.id)]), 'Collected what was owed, if the note had the cash.')}>{busy === 'owed' ? 'Collecting…' : 'Collect owed'}</button>
-                    {note.stockHaircutBps > 0 && <button disabled={!!busy || !mine?.subscribed || !canTakeStock} title="Once the note has ended and one more period has passed" onClick={() => run('take', act('takeStock', [BigInt(note.id)]), `Took ${STOCK_SYMBOL} from the collateral for what was owed, if enough was locked.`)}>{busy === 'take' ? 'Taking…' : `Take ${STOCK_SYMBOL} for owed`}</button>}
+                    <button disabled={!!busy || !couponsDue} onClick={() => run('coupon', act('claimCoupons', [BigInt(note.id)]), 'Coupons collected from escrow.')}>{busy === 'coupon' ? 'Collecting…' : 'Collect coupons'}</button>
+                    <button disabled={!!busy || !mine?.subscribed || mine.redeemed || !finalFunded} title={note.ended && !finalFunded && !note.defaulted ? 'Once the final payment is found funded' : ''} onClick={() => run('redeem', act('redeem', [BigInt(note.id)]), `Redeemed at ${pct(note.redemptionBps)} per unit, with any coupons not yet collected.`)}>{busy === 'redeem' ? 'Redeeming…' : 'Redeem'}</button>
+                    {deliverable && <button disabled={!!busy || !mine?.subscribed || mine.redeemed} title="Coupons not yet collected are still paid in cash" onClick={() => run('deliver', act('redeemInStock', [BigInt(note.id)]), `Redeemed in ${STOCK_SYMBOL} at the final price of ${price(note.finalPrice)}: from the note’s pledged stock, or bought at the pool with the escrow cash.`)}>{busy === 'deliver' ? 'Redeeming…' : `Redeem in ${STOCK_SYMBOL}`}</button>}
+                    {deliverable && <button disabled={!!busy || !mine?.subscribed} title="If a delivery in stock could not be made, it stays due in cash" onClick={() => run('owed', act('settleOwed', [BigInt(note.id)]), 'Collected in cash any delivery that could not be made.')}>{busy === 'owed' ? 'Collecting…' : 'Collect undelivered in cash'}</button>}
+                    {note.defaulted && <button className="primary" disabled={!!busy || !mine?.subscribed || mine.redeemed || !note.split.settled} title={note.split.settled ? '' : 'Once the split is settled'} onClick={() => run('share', act('claimDefault', [BigInt(note.id)]), 'You took your share of the escrow.')}>{busy === 'share' ? 'Taking…' : 'Take my share'}</button>}
                   </div>
+                  {mine?.subscribed && !mine.redeemed && note.ended && !finalFunded && !note.defaulted && <p className="muted small">The note has ended. You can redeem once its final payment is found funded (see Funding and collateral).</p>}
                   <div className="row">
                     <input aria-label="Address to transfer units to" value={transfer.to} onChange={(e) => setTransfer({ ...transfer, to: e.target.value.trim() })} placeholder="Transfer units to 0x…" />
                     <input className="num" aria-label="Units to transfer" value={transfer.amount} onChange={(e) => setTransfer({ ...transfer, amount: e.target.value })} inputMode="decimal" />
-                    <button disabled={!!busy || !mine?.subscribed || mine.redeemed || couponsDue || !/^0x[0-9a-fA-F]{40}$/.test(transfer.to)} title={couponsDue ? 'Collect your coupons first' : ''} onClick={() => run('transfer', sealedAct('transferUnits', note.id, transfer.amount, [transfer.to]), 'Transferred. The size is encrypted; only you, the receiver and the auditor can read it.')}>{busy === 'transfer' ? 'Encrypting…' : 'Transfer'}</button>
+                    <button disabled={!!busy || !mine?.subscribed || mine.redeemed || note.defaulted || couponsDue || !/^0x[0-9a-fA-F]{40}$/.test(transfer.to)} title={couponsDue ? 'Collect your coupons first' : ''} onClick={() => run('transfer', sealedAct('transferUnits', note.id, transfer.amount, [transfer.to]), 'Transferred. The size is encrypted; only you, the receiver and the auditor can read it.')}>{busy === 'transfer' ? 'Encrypting…' : 'Transfer'}</button>
                   </div>
                   <div className="row">
                     <input aria-label="Address to disclose to" value={viewer} onChange={(e) => setViewer(e.target.value.trim())} placeholder="Show my figures to 0x…" />
                     <button disabled={!!busy || !mine?.subscribed || !/^0x[0-9a-fA-F]{40}$/.test(viewer)} onClick={() => run('disclose', act('discloseTo', [BigInt(note.id), viewer]), 'Disclosed: that address can now open your current figures for this note.')}>{busy === 'disclose' ? 'Disclosing…' : 'Disclose'}</button>
                   </div>
+                  <h3>Email alerts</h3>
+                  {!hasAlerts ? <p className="muted small">This note’s issuer did not name the site’s alert service, so no emails are sent for it.</p> : (
+                    <>
+                      <p className="muted small">Each funded payment, a missed payment, the end of the note and your redemption are emailed with your amounts. The issuer allowed the alert service to read your holding and payments on this note for that; your email address is kept by the site and is not on-chain.{alerts && !alerts.sending ? ' Email sending is not set up on this site yet.' : ''}</p>
+                      {alerts?.registered && <p className="small">Alerts for this wallet go to {alerts.email}.</p>}
+                      <div className="row">
+                        <input aria-label="Email address for alerts" type="email" value={email} onChange={(e) => setEmail(e.target.value.trim())} placeholder="you@example.com" />
+                        <button disabled={!!busy || !wallet || !/^\S+@\S+\.\S+$/.test(email)} onClick={() => run('alerts', async (w) => { const r = await setAlertEmail(w, email); setAlerts(await alertStatus(w.address)); if (!r.confirmationSent) throw new Error('Saved, but the confirmation email could not be sent.'); }, 'Saved. A confirmation email is on its way.')}>{busy === 'alerts' ? 'Sign in your wallet…' : alerts?.registered ? 'Change' : 'Turn on'}</button>
+                        {alerts?.registered && <button disabled={!!busy} onClick={() => run('alertsOff', async (w) => { await setAlertEmail(w, ''); setAlerts(await alertStatus(w.address)); }, 'Alerts are off for this wallet.')}>Turn off</button>}
+                      </div>
+                    </>
+                  )}
                 </section>
 
                 <section className="panel">
@@ -553,30 +659,40 @@ export function App() {
                         {operator.stock ? <span className="ok">Allowed</span> : <button disabled={!!busy || !wallet} onClick={() => run('allowStock', (w) => allowNotes(w, STOCK), `The note contract may now move ${STOCK_SYMBOL} you lock.`)}>{busy === 'allowStock' ? 'Allowing…' : 'Allow'}</button>}
                       </li>
                       <li>
-                        <span>Lock an encrypted amount as collateral</span>
+                        <span>Pledge an encrypted amount into escrow</span>
                         <input aria-label="Stock tokens to lock" value={stockAmount} onChange={(e) => setStockAmount(e.target.value)} inputMode="decimal" />
-                        <button disabled={!!busy || !role.issuer || !operator.stock} onClick={() => run('pledge', sealedAct('pledgeStock', note.id, stockAmount), `Locked. Counted at ${pct(note.stockHaircutBps)} of its value towards the note’s cover.`)}>{busy === 'pledge' ? 'Encrypting…' : 'Lock'}</button>
+                        <button disabled={!!busy || !role.issuer || !operator.stock || note.defaulted} onClick={() => run('pledge', sealedAct('pledgeStock', note.id, stockAmount), `Pledged. Counted at ${pct(note.stockHaircutBps)} of its value towards the escrow’s cover.`)}>{busy === 'pledge' ? 'Encrypting…' : 'Pledge'}</button>
                       </li>
                     </ol>
                   )}
                   <div className="row">
-                    <input aria-label="Cash to add" value={cashAmount} onChange={(e) => setCashAmount(e.target.value)} inputMode="decimal" />
-                    <button disabled={!!busy || !role.issuer || !operator.cash} onClick={() => run('cash', sealedAct('addCash', note.id, cashAmount), 'Cash added to the note, for coupons and redemption.')}>{busy === 'cash' ? 'Encrypting…' : 'Add cash'}</button>
+                    <input aria-label="Cash to put into escrow" value={cashAmount} onChange={(e) => setCashAmount(e.target.value)} inputMode="decimal" />
+                    <button disabled={!!busy || !role.issuer || !operator.cash || note.defaulted} onClick={() => run('cash', sealedAct('addCash', note.id, cashAmount), 'Funded into escrow. It leaves escrow only to holders, or back to you when the note is over.')}>{busy === 'cash' ? 'Encrypting…' : 'Fund escrow'}</button>
+                    <span className="inline">Due to holders <Sealed seal={seal('due')} onOpen={() => open(['due', 'cash'], [note.due, note.cash])} /></span>
                   </div>
                   <div className="row">
-                    <button disabled={!!busy || !role.issuer || subscriptionsOpen} onClick={() => run('withdraw', act('withdrawCash', [BigInt(note.id)]), 'Took the cash the note does not need. Nothing moves if the note would no longer be covered.')}>{busy === 'withdraw' ? 'Withdrawing…' : 'Take free cash'}</button>
-                    <button disabled={!!busy || !role.issuer || subscriptionsOpen || note.totalRevealed} onClick={() => run('publish', act('revealTotal', [BigInt(note.id)]), 'The total raised is now public. Individual sizes stay sealed.')}>{note.totalRevealed ? 'Total published' : busy === 'publish' ? 'Publishing…' : 'Publish total raised'}</button>
+                    <button disabled={!!busy || !role.issuer || subscriptionsOpen} onClick={() => run('proceeds', act('withdrawProceeds', [BigInt(note.id)]), 'The subscriptions are in your wallet.')}>{busy === 'proceeds' ? 'Taking…' : 'Take the subscriptions'}</button>
+                    <button disabled={!!busy || !role.issuer || subscriptionsOpen || note.totalRevealed} onClick={() => run('publish', act('revealTotal', [BigInt(note.id)]), 'The total sold is now public. Individual sizes stay sealed.')}>{note.totalRevealed ? 'Total published' : busy === 'publish' ? 'Publishing…' : 'Publish total sold'}</button>
                   </div>
-                  {note.stockHaircutBps > 0 && (
-                    <div className="row">
-                      <input aria-label="Stock tokens to take back" value={releaseAmount} onChange={(e) => setReleaseAmount(e.target.value)} inputMode="decimal" />
-                      <button disabled={!!busy || !role.issuer} onClick={() => run('release', sealedAct('releaseStock', note.id, releaseAmount), `Asked for ${STOCK_SYMBOL} back. Nothing moves unless the note stays covered without it.`)}>{busy === 'release' ? 'Encrypting…' : `Take ${STOCK_SYMBOL} back`}</button>
-                    </div>
-                  )}
-                  <p className="muted small">Subscriptions stay in the note. You can take out only what is above what investors are due, counting locked {STOCK_SYMBOL} at its haircut; the contract checks this on the encrypted figures.</p>
-                  {role.issuer && !operator.cash && <p className="muted small">Use “Allow” in the Invest panel once, so the note can take cash you add.</p>}
+                  <div className="row">
+                    {!note.defaulted && <button disabled={!!busy || !role.issuer || !finalFunded} title={finalFunded ? '' : 'Once the final payment is found funded'} onClick={() => run('release', act('release', [BigInt(note.id)]), 'The collateral, and any escrow cash holders have no claim on, are back in your wallet.')}>{busy === 'release' ? 'Releasing…' : 'Release collateral'}</button>}
+                    {note.defaulted && <button disabled={!!busy || !role.issuer || !note.split.settled} onClick={() => run('reclaim', act('reclaim', [BigInt(note.id)]), 'What the holders are not owed is back in your wallet.')}>{busy === 'reclaim' ? 'Taking…' : 'Take back the rest'}</button>}
+                  </div>
+                  <p className="muted small">The subscriptions are yours once the book has closed. In return you pledge collateral and fund each payment into escrow before its payment date; nothing leaves escrow except to holders, until the final payment is funded.</p>
+                  {role.issuer && !operator.cash && <p className="muted small">Use “Allow” in the Invest panel once, so the note can take cash you fund.</p>}
+                  <h3>Sealed pool <span className="hint">test depth</span></h3>
+                  <p className="muted small">Swaps confidential USDC and {STOCK_SYMBOL} at the keeper’s price{stockPrice ? ` (${price(stockPrice)})` : ''} less 0.30%. The amounts and the pool’s depth are encrypted; a swap the pool cannot fill in full does not happen. A note with delivery buys here when its pledged stock is short.</p>
+                  <div className="row">
+                    <input className="num" aria-label="USDC to spend" value={swap.buy} onChange={(e) => setSwap({ ...swap, buy: e.target.value })} inputMode="decimal" />
+                    <button disabled={!!busy || !wallet} onClick={() => run('buy', (w) => poolSwap(w, true, units(swap.buy)), `Swapped USDC for ${STOCK_SYMBOL}, if the pool could fill it. Open your balances to see.`)}>{busy === 'buy' ? 'Encrypting…' : `Buy ${STOCK_SYMBOL} with USDC`}</button>
+                  </div>
+                  <div className="row">
+                    <input className="num" aria-label={`${STOCK_SYMBOL} to sell`} value={swap.sell} onChange={(e) => setSwap({ ...swap, sell: e.target.value })} inputMode="decimal" />
+                    <button disabled={!!busy || !wallet} onClick={() => run('sell', (w) => poolSwap(w, false, units(swap.sell)), `Swapped ${STOCK_SYMBOL} for USDC, if the pool could fill it. Open your balances to see.`)}>{busy === 'sell' ? 'Encrypting…' : `Sell ${STOCK_SYMBOL}`}</button>
+                    <span className="inline">{STOCK_SYMBOL} <Sealed seal={seal('sbal2')} onOpen={() => openWith('sbal2', async (w) => (await reveal(w, [await stockBalanceHandle(w.address)], STOCK))[0])} /></span>
+                  </div>
                   <h3>Auditor</h3>
-                  <p className="muted small">{same(note.auditor, NO_AUDITOR) ? 'This note has no auditor.' : role.auditor ? 'You are the auditor: every “Reveal” above opens for you, including missed payments in the Owed column.' : `Named at issuance: ${short(note.auditor)}. Connected as that address, every “Reveal” above opens.`}</p>
+                  <p className="muted small">{same(note.auditor, NO_AUDITOR) ? 'This note has no auditor.' : role.auditor ? 'You are the auditor: every “Reveal” above opens for you.' : `Named at issuance: ${short(note.auditor)}. Connected as that address, every “Reveal” above opens.`}</p>
                 </section>
               </div>
             </>
@@ -585,7 +701,7 @@ export function App() {
       </div>
 
       <footer>
-        Contract <a href={`${EXPLORER}/address/${SEALED}`} target="_blank" rel="noreferrer">{short(SEALED)}</a> on BNB Chain testnet · prices: Atlas on BNB Chain, confirmed by CoinMarketCap · confidential USDC by Zama (test) ·
+        Contract <a href={`${EXPLORER}/address/${SEALED}`} target="_blank" rel="noreferrer">{short(SEALED)}</a> and pool <a href={`${EXPLORER}/address/${POOL}`} target="_blank" rel="noreferrer">{short(POOL)}</a> on BNB Chain testnet · prices: Atlas on BNB Chain, confirmed by CoinMarketCap · confidential USDC by Zama (test) ·
         {' '}{STOCK_SYMBOL} is a test token (feed {STOCK_FEED}) · not audited, testnet only · <a href="https://notes.markets" target="_blank" rel="noreferrer">notes.markets</a>
       </footer>
     </div>

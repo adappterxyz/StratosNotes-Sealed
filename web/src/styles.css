@@ -88,8 +88,8 @@ footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line);
 /* price-linked notes */
 .lede { color: var(--muted); max-width: 78ch; margin: 8px 0 0; }
 .listhead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-label.check { display: flex; grid-template-columns: none; gap: 8px; align-items: center; color: var(--ink); font-size: 13px; }
-label.check input { width: auto; padding: 0; accent-color: var(--green); }
+label.check { display: flex; grid-template-columns: none; gap: 8px; align-items: flex-start; color: var(--ink); font-size: 13px; }
+label.check input { width: auto; padding: 0; margin-top: 3px; flex: none; accent-color: var(--green); }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 legend { font-size: 13px; color: var(--muted); padding: 0; margin-bottom: 6px; }
 .picks { display: flex; flex-wrap: wrap; gap: 6px; }

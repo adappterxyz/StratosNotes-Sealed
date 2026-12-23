@@ -7,6 +7,7 @@ import { web } from '@zama-fhe/sdk/web';
 import { createConfig } from '@zama-fhe/sdk/viem';
 import { bscTestnet as zamaBscTestnet } from '@zama-fhe/sdk/chains';
 import abiJson from './abi.json';
+import poolAbiJson from './pool-abi.json';
 import deployment from '../../deployments/bsc-testnet.json';
 
 export const RPC = 'https://bsc-testnet-rpc.publicnode.com';
@@ -19,6 +20,10 @@ export const STOCK = deployment.stockToken as Address;
 export const STOCK_SYMBOL = deployment.stockSymbol;
 export const STOCK_FEED = deployment.stockFeed;
 export const REPORTER = deployment.reporter as Address;
+/** The sealed pool for the stock token, and the alert service an issuer can name on a note. */
+export const POOL = deployment.pool as Address;
+export const NOTIFIER = deployment.notifier as Address;
+export const poolAbi = poolAbiJson as any;
 export const EXPLORER = 'https://testnet.bscscan.com';
 export const abi = abiJson as any;
 export const tokenAbi = parseAbi([
@@ -69,9 +74,9 @@ export async function write(w: Wallet, request: { address: Address; abi: any; fu
   return hash;
 }
 
-/** Encrypt an amount for the notes contract, bound to this wallet. */
-export async function encryptAmount(w: Wallet, amount: bigint): Promise<[Hex, Hex]> {
-  const r = await w.sdk.encrypt({ values: [{ type: 'euint64', value: amount }], contractAddress: SEALED, userAddress: w.address });
+/** Encrypt an amount for a contract (the notes contract unless said otherwise), bound to this wallet. */
+export async function encryptAmount(w: Wallet, amount: bigint, contractAddress: Address = SEALED): Promise<[Hex, Hex]> {
+  const r = await w.sdk.encrypt({ values: [{ type: 'euint64', value: amount }], contractAddress, userAddress: w.address });
   return [r.encryptedValues[0] as Hex, r.inputProof];
 }
 
@@ -96,7 +101,7 @@ export async function reveal(w: Wallet, handles: Hex[], contractAddress: Address
   return handles.map((h) => (h === ZERO ? 0n : BigInt(out[h] as any)));
 }
 
-/** Read a value that was made public (the published total, the cover check's yes/no). */
+/** Read a value that was made public (the published total). */
 export async function revealPublic(w: Wallet, handle: Hex): Promise<bigint> {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -109,6 +114,21 @@ export async function revealPublic(w: Wallet, handle: Hex): Promise<bigint> {
   }
 }
 
+/** A public decryption with the key service's proof, in the order asked, for the contract to check. */
+export async function proven(w: Wallet, handles: Hex[]): Promise<{ values: Array<bigint | boolean>; proof: Hex }> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const r: any = await w.sdk.decryption.decryptPublicValues(handles);
+      return { values: handles.map((h) => r.clearValues[h]), proof: r.decryptionProof };
+    } catch (e) {
+      if (attempt >= 5) throw e;
+      await new Promise((r) => setTimeout(r, 4000));
+    }
+  }
+}
+/** The stock token's latest price at the pool (the keeper's), 6 decimals. */
+export const poolPrice = () => pub.readContract({ address: POOL, abi: poolAbi, functionName: 'price' }) as Promise<bigint>;
+
 export const balanceOf = (w: Wallet) => w.sdk.createToken(CUSDC).balanceOf(w.address);
 
 /** Mint plain test USDC and convert it into the confidential form. */
@@ -117,9 +137,33 @@ export async function getTestMoney(w: Wallet, amount: bigint) {
   await w.sdk.createWrappedToken(CUSDC).shield(amount);
 }
 
-export const isOperator = (holder: Address, token: Address = CUSDC) => pub.readContract({ address: token, abi: tokenAbi, functionName: 'isOperator', args: [holder, SEALED] });
-export const allowNotes = (w: Wallet, token: Address = CUSDC) =>
-  write(w, { address: token, abi: tokenAbi, functionName: 'setOperator', args: [SEALED, Math.floor(Date.now() / 1000) + 30 * 86400] });
+export const isOperator = (holder: Address, token: Address = CUSDC, spender: Address = SEALED) => pub.readContract({ address: token, abi: tokenAbi, functionName: 'isOperator', args: [holder, spender] });
+export const allowNotes = (w: Wallet, token: Address = CUSDC, spender: Address = SEALED) =>
+  write(w, { address: token, abi: tokenAbi, functionName: 'setOperator', args: [spender, Math.floor(Date.now() / 1000) + 30 * 86400] });
+
+/** Swap at the sealed pool: an encrypted amount of USDC for the stock token, or the other way. */
+export async function poolSwap(w: Wallet, buyStock: boolean, amount: bigint): Promise<Hex> {
+  const token = buyStock ? CUSDC : STOCK;
+  const priceAt = Number(await pub.readContract({ address: POOL, abi: poolAbi, functionName: 'priceAt' }));
+  if (Date.now() / 1000 - priceAt > 3600) throw new Error('The pool has no fresh price right now, so it will not swap. The keeper writes one about every 10 minutes; try again shortly.');
+  if (!(await isOperator(w.address, token, POOL))) await allowNotes(w, token, POOL);
+  return write(w, { address: POOL, abi: poolAbi, functionName: buyStock ? 'buy' : 'sell', args: await encryptAmount(w, amount, POOL) });
+}
+
+/** The text a wallet signs to set (or, with an empty email, remove) its alert address; the server checks the same text. */
+export const alertMessage = (address: string, email: string, issuedAt: number): string =>
+  `bnb.notes.markets email alerts\n${email ? `Send payment alerts for ${address.toLowerCase()} to ${email}` : `Stop payment alerts for ${address.toLowerCase()}`}\nSigned at ${issuedAt}`;
+
+export async function setAlertEmail(w: Wallet, email: string): Promise<{ registered: boolean; email?: string; confirmationSent?: boolean }> {
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const signature = await (w.client as any).signMessage({ account: w.address, message: alertMessage(w.address, email, issuedAt) });
+  const res = await fetch('/api/alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address: w.address, email, issuedAt, signature }) });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error ?? 'The alert address could not be saved.');
+  return body;
+}
+export const alertStatus = (address: Address): Promise<{ registered: boolean; email: string | null; sending: boolean } | null> =>
+  fetch(`/api/alerts?address=${address}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 
 /** Mint test stock tokens (the token's public test mint). */
 export const getTestStock = (w: Wallet, amount: bigint) => write(w, { address: STOCK, abi: tokenAbi, functionName: 'mint', args: [amount] });

@@ -1,9 +1,10 @@
-// The Worker behind bnb.notes.markets: serves the app, forwards market-data reads, and runs the price keeper every
-// minute. It holds no user data and cannot read any encrypted amount.
+// The Worker behind bnb.notes.markets: serves the app, forwards market-data reads, runs the price keeper every
+// minute, and keeps the email address each wallet registered for alerts. It cannot read any encrypted amount.
 import deployment from '../deployments/bsc-testnet.json';
 import { runKeeper, type KeeperEnv, type KeeperRun } from '../keeper/keeper.ts';
+import { handleAlerts, type AlertsEnv } from './alerts.ts';
 
-interface Env {
+interface Env extends AlertsEnv {
   ASSETS: { fetch(request: Request): Promise<Response> };
   /** Secrets: the price reporter's key (testnet) and the CoinMarketCap key. */
   REPORTER_KEY?: string;
@@ -17,6 +18,7 @@ const MARKET_PATHS = ['/api/market/atlas', '/api/market/history', '/api/market/l
 
 const keeperEnv = (env: Env, write: boolean): KeeperEnv => ({
   contract: deployment.sealedNotes as `0x${string}`,
+  pool: deployment.pool as `0x${string}`,
   stockFeed: deployment.stockFeed,
   testnetRpc: env.BSC_TESTNET_RPC || 'https://bsc-testnet-rpc.publicnode.com',
   cmcApiKey: env.CMC_API_KEY,
@@ -53,7 +55,8 @@ export default {
       }
       return json({ ...preview.run, configured: { reporter: !!env.REPORTER_KEY, coinMarketCap: !!env.CMC_API_KEY } });
     }
-    if (url.pathname.startsWith('/api/')) return json({ error: 'Not found' }, 404);
+    if (url.pathname === '/api/alerts' || url.pathname === '/internal/alerts') return handleAlerts(request, env, url);
+    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/internal/')) return json({ error: 'Not found' }, 404);
     return env.ASSETS.fetch(request);
   },
 

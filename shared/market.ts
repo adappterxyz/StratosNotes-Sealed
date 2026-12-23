@@ -48,3 +48,35 @@ export function secondSourceHold(atlas: number, cmc: { price: number; at: number
     ? `Atlas and CoinMarketCap disagree by ${(bps / 100).toFixed(2)}% (limit ${(limit / 100).toFixed(2)}%${usMarketOpen(nowSec) ? '' : ', US market closed'})`
     : null;
 }
+
+// The fixing: a check is not priced on one reading. The price written is the median of Atlas's reading and
+// CoinMarketCap's five-minute prices over the last 15 minutes, so a spike shorter than that does not set a payment.
+// If those prices are further apart than the disruption limit, the token is in the middle of a violent move and the
+// check waits: for at most two more windows past its due time, after which it is taken regardless.
+
+export const FIXING_WINDOW = 900;
+export const DISRUPTION_BPS = 500;
+export const MAX_POSTPONEMENTS = 2;
+
+/** The median of the readings; of an even number, the lower of the two middle ones. */
+export function median(values: number[]): number {
+  if (!values.length) throw new Error('no readings');
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor((sorted.length - 1) / 2)];
+}
+
+/** Atlas's reading with CoinMarketCap's points from the last window. */
+export function fixingReadings(atlas: number, cmc: Array<{ price: number; at: number }>, nowSec: number): number[] {
+  return [atlas, ...cmc.filter((p) => p.at > nowSec - FIXING_WINDOW && p.at <= nowSec).map((p) => p.price)];
+}
+
+/** Distance between the lowest and highest reading, basis points of the lowest. */
+export const spreadBps = (values: number[]): number => Math.round(((Math.max(...values) - Math.min(...values)) / Math.min(...values)) * 10_000);
+
+/** Why a check due at `dueAt` is postponed now, or null when it is to be taken. */
+export function disruptionHold(values: number[], dueAt: number, nowSec: number): string | null {
+  const spread = spreadBps(values);
+  if (spread <= DISRUPTION_BPS) return null;
+  if (nowSec - dueAt >= MAX_POSTPONEMENTS * FIXING_WINDOW) return null;
+  return `prices moved ${(spread / 100).toFixed(2)}% within 15 minutes (limit ${(DISRUPTION_BPS / 100).toFixed(0)}%): postponed, for at most ${Math.ceil((dueAt + MAX_POSTPONEMENTS * FIXING_WINDOW - nowSec) / 60)} more minutes`;
+}

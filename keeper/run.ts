@@ -10,6 +10,7 @@ const loop = process.argv.includes('--loop');
 const cmcFile = process.env.CMC_KEY_FILE ?? '/root/Apps/notes-markets/bnb/.keys/cmc.json';
 const env = {
   contract: deployment.sealedNotes as `0x${string}`,
+  pool: deployment.pool as `0x${string}`,
   stockFeed: deployment.stockFeed,
   testnetRpc: process.env.BSC_TESTNET_RPC ?? 'https://bsc-testnet-rpc.publicnode.com',
   cmcApiKey: fs.existsSync(cmcFile) ? (JSON.parse(fs.readFileSync(cmcFile, 'utf8')).apiKey as string) : undefined,

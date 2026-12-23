@@ -9,11 +9,16 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/internal/*"]
   },
   "routes": [{ "pattern": "bnb.notes.markets", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false,
-  "triggers": { "crons": ["* * * * *"] }
-  // Secrets: REPORTER_KEY (the testnet price reporter, .keys/reporter.json) and CMC_API_KEY (the second price source).
+  "triggers": { "crons": ["* * * * *"] },
+  // Email alerts: the address each wallet registered (KV), sent through Cloudflare Email Service.
+  "kv_namespaces": [{ "binding": "ALERTS", "id": "f9bd1b209e1245f8a38226b6ef604cc0" }],
+  "send_email": [{ "name": "EMAIL", "remote": true }],
+  "vars": { "EMAIL_FROM": "alerts@notes.markets" }
+  // Secrets: REPORTER_KEY (the testnet price reporter, .keys/reporter.json), CMC_API_KEY (the second price source)
+  // and ALERTS_SECRET (shared with the alert service, .keys/alerts.json).
 }
