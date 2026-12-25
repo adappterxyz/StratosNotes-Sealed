@@ -6,6 +6,7 @@ Structured notes on Binance's stock tokens with an encrypted book, on BNB Chain 
 | | |
 | --- | --- |
 | Live app | https://bnb.notes.markets |
+| Demo video (2 min) | https://youtu.be/eg7tRreur_Y |
 | Main product | https://notes.markets ([repo](https://github.com/adappterxyz/StratosNotes-Robinhood)) |
 | Network | BNB Chain testnet (chain 97), Zama fhEVM |
 | Notes contract | [`0xdeeb0566…6aec`](https://testnet.bscscan.com/address/0xdeeb0566acf670e5e36ea36ff624ffa4fa1b6aec) |
