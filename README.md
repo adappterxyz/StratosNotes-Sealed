@@ -1,18 +1,86 @@
 # notes.markets, sealed
 
-**Structured notes on Binance's stock tokens, with a sealed book.** BNB Chain testnet, Zama FHE.
+**Liquidity for stock token holders, privacy for the investors who fund it.**
+Structured notes on Binance's stock tokens with an encrypted book, on BNB Chain testnet with Zama FHE.
 
-Live: https://bnb.notes.markets
+| | |
+| --- | --- |
+| Live app | https://bnb.notes.markets |
+| Main product | https://notes.markets ([repo](https://github.com/adappterxyz/StratosNotes-Robinhood)) |
+| Network | BNB Chain testnet (chain 97), Zama fhEVM |
+| Notes contract | [`0xdeeb0566…6aec`](https://testnet.bscscan.com/address/0xdeeb0566acf670e5e36ea36ff624ffa4fa1b6aec) |
+| Sealed pool | [`0x83a3858b…ad02`](https://testnet.bscscan.com/address/0x83a3858baeaf6c0e88f2d449280e6065261ead02) |
+| Stock token (cTSLAB) | [`0x6e5044e3…3cdc`](https://testnet.bscscan.com/address/0x6e5044e369ff9b86989ea9a8d68a4549b3843cdc) |
+| Payment token | Zama's confidential test USDC [`0xbD875FBC…9e78`](https://testnet.bscscan.com/address/0xbD875FBC6048461f703691793049Da082CeF9e78) |
 
-A structured note pays a coupon while a stock holds above a line, and passes on the loss if it ends below a barrier.
-[notes.markets](https://notes.markets) puts these on-chain. On a public chain that also publishes every investor's
-position, every payout and the issuer's collateral. This build keeps those encrypted, and keeps everything a holder
-needs to check the note in the open.
+![The marketplace](docs/market.png)
+
+## The problem
+
+Someone holding tokenized Tesla stock wants cash without selling. A structured note does that: investors pay the
+holder cash today; the holder pledges the stock and pays a coupon while the stock holds above a line. If it ends
+below a barrier, investors take the loss. [notes.markets](https://notes.markets) runs these notes on-chain.
+
+On a public chain that also publishes every investor's position, every payout, and the issuer's collateral and
+funding. Funds do not buy products that show their book to competitors, and issuers do not want their collateral
+position read by the market.
+
+## What this build does
+
+The note keeps its amounts encrypted on-chain and keeps everything needed to check it in the open.
+
+- **An investor** sees their own holding and payments. Nobody else's.
+- **The issuer** sees totals only, and only once the book has closed. Never one investor's size.
+- **Everyone** sees the terms, the prices, the payoff rule, and a public yes or no to "is the collateral enough?"
+  and "is this payment funded?".
+- **A default is still enforceable.** A missed payment or an uncured margin call defaults the note, and holders are
+  paid from escrow, without anyone having had to reveal a position first.
+
+| An investor opens their own figures | The issuer opens totals; investors' rows stay locked |
+| --- | --- |
+| ![Investor view](docs/investor-own.png) | ![Issuer view](docs/issuer-totals.png) |
+
+## Try it in two minutes
+
+You need a wallet with a little BNB Chain testnet BNB for gas. Everything else is handed out by the app.
+
+1. Open https://bnb.notes.markets and connect. Open a note marked **Open to buy**, or issue one (**Issue**, preset
+   "10-minute demo").
+2. Click **Get 1,000 confidential USDC**, enter an amount and **Buy**. The amount is encrypted in your browser.
+3. Click **Reveal my figures**: you sign once and see your holding.
+4. In **The sealed book**, click **Try to reveal** on another investor's row: Zama's network refuses.
+5. As the issuer of a note: **Reveal totals** works after the book closes; an investor's row still refuses.
+
+Encrypting takes about 25 seconds and a reveal a few seconds. Both depend on Zama's testnet services.
+
+## How Zama FHE is used
+
+| What | How |
+| --- | --- |
+| Holdings, payouts, escrow, dues | `euint64` values in the contract; arithmetic runs on ciphertexts |
+| Who can read what | Per-value ACL grants, re-issued on every state change to exactly the roles below (`contracts/SealedTypes.sol`) |
+| Buying | The amount is encrypted in the browser with an input proof (`@zama-fhe/sdk`) |
+| Payments | Confidential USDC (ERC-7984) moved by encrypted amount; a coupon is the encrypted holding times a public per-unit rate |
+| Size limit | Encrypted comparison and select: a subscription past the limit is taken as zero, revealing nothing |
+| "Is it covered?", "is it funded?" | Encrypted comparison; only the one-bit answer is publicly decrypted, and the contract checks the key service's signatures before acting on it |
+| Reading your own figures | User decryption: the investor signs, Zama's network re-encrypts to them alone |
+| Auditor, alert service, `discloseTo` | Selective disclosure by ACL grant, per note and per investor |
+| Sealed pool | Swaps confidential USDC and cTSLAB with encrypted inputs, outputs and reserves |
+
+## Against the judging criteria
+
+- **Confidentiality design.** The split between public and private is set by what a holder must verify, not by what
+  was easy to hide: rules, prices and coverage answers are public; sizes are not. What leaks is listed under
+  [Limits](#limits): who holds a note, one bit per test, and the escrow totals after a default.
+- **Functionality.** A full note life runs on testnet: issue, subscribe, pledge, margin test, funded coupons,
+  redemption in cash or stock, missed payment, default and pro-rata recovery. `npm run e2e` runs three notes through
+  it with 71 checks, including who can and cannot read each figure.
+- **Readiness.** It follows the main product's cycle, milestone codes and price pipeline (Atlas, confirmed by
+  CoinMarketCap, 15-minute median), so it can become the private way to issue on notes.markets. What is not carried
+  over yet is in [Compared with the main product](#compared-with-the-main-product).
 
 It runs the **same cycle as the main product**: the issuer takes the subscriptions, pledges collateral, and funds
 each payment before it falls due; a missed payment or a margin call not cured within the grace period is a default.
-It is meant to become the private way to issue on notes.markets, so it keeps the main product's terms, milestones and
-default rule. What is not carried over yet is listed under "Compared with the main product".
 
 ## What is public, what is private
 
@@ -129,7 +197,8 @@ terms on CoinMarketCap's daily history before you issue.
 | Email alerts | Yes | Yes, with amounts, where the issuer names the alert service |
 | A market for the stock token against the stablecoin | Public DEX | Sealed test pool, amounts encrypted |
 | Chains | Robinhood Chain, Base, BNB Chain, Solana | BNB Chain testnet |
-| Issue wizard, workflow builder, assistant, cross-chain collateral | Yes | No: its own one-page app |
+| Marketplace, note page, issue steps, portfolio, swap, alerts | Yes | Yes, the same layout, with a sealed-book section |
+| Workflow builder, assistant, cross-chain collateral | Yes | No |
 
 ## Delivery in stock, and the sealed pool
 
@@ -169,7 +238,7 @@ not enforced by the contract.
 
 ## Addresses (BNB Chain testnet, chain 97)
 
-See `deployments/bsc-testnet.json`. Payments are in Zama's confidential test USDC
+Listed at the top and in `deployments/bsc-testnet.json`. Payments are in Zama's confidential test USDC
 (`0xbD875FBC6048461f703691793049Da082CeF9e78`). The collateral token cTSLAB is this project's confidential test
 stand-in for a wrapped Tesla stock token; anyone can mint a test amount.
 
